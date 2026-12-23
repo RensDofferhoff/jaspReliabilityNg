@@ -1,0 +1,37 @@
+Package: jaspReliabilityNg
+Type: Package
+Title: NEO JASP Reliability Module (R NG SDK)
+Version: 0.1.0
+Authors@R: person("JASP", "Team", email = "info@jasp-stats.org", role = c("aut", "cre"))
+Description: Complete R Next-Generation port of jaspReliability (Unidimensional and
+    Multidimensional Frequentist & Bayesian Reliability, Intraclass Correlation,
+    Frequentist & Bayesian Rater Agreement, Bland-Altman Plots, and Standard Error of
+    Measurement) with automatic content-addressed step caching, statistical parity via
+    Bayesrel/lavaan/psych/irr/mirt/coda/MASS/LaplacesDemon, and Vega-Lite v6 plots via
+    jaspGraphsNg.
+License: GPL (>= 2)
+Encoding: UTF-8
+Imports:
+    Bayesrel,
+    LaplacesDemon,
+    MASS,
+    coda,
+    irr,
+    jaspBayesNg,
+    jaspGraphsNg,
+    jaspNg,
+    lavaan,
+    lme4,
+    mirt,
+    psych,
+    stats,
+    utils
+Suggests:
+    arrow,
+    jsonlite,
+    testthat
+Config/testthat/edition: 3
+Remotes:
+    RensDofferhoff/jaspNg,
+    RensDofferhoff/jaspGraphsNg,
+    RensDofferhoff/jaspBayesNg
