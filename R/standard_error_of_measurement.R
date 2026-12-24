@@ -1,7 +1,7 @@
 # Standard Error of Measurement (SEM) analysis for `jaspReliabilityNg`.
 
 StandardErrorOfMeasurementOptions <- jaspNg::jasp_options(
-  variables                      = jaspNg::opt_vars(default = character(0)),
+  variables                      = jaspNg::opt_vars(default = character(0), min_levels = 2L, max_levels = 50L),
   thorndike                      = jaspNg::opt_bool(default = FALSE),
   feldt                          = jaspNg::opt_bool(default = FALSE),
   feldt_number_of_splits         = jaspNg::opt_any(default = "2"),
