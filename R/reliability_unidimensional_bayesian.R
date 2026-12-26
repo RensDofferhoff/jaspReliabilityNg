@@ -266,8 +266,8 @@ ReliabilityUnidimensionalBayesianOptions <- jaspNg::jasp_options(
       }
       m[i, , ] <- cm
     }
-    if (identical(coef_name, "scaleAlpha")) return(apply(m, 1L, Bayesrel:::applyalpha))
-    if (identical(coef_name, "scaleLambda2")) return(apply(m, 1L, Bayesrel:::applylambda2))
+    if (identical(coef_name, "scaleAlpha")) return(apply(m, 1L, .apply_alpha_safe))
+    if (identical(coef_name, "scaleLambda2")) return(apply(m, 1L, .apply_lambda2_safe))
     splits <- .odd_even_splits(k)
     apply(m, 1L, .splithalf_cor, splits = splits, standardized = standardized)
   }
@@ -462,11 +462,11 @@ reliabilityUnidimensionalBayesian <- jaspNg::jasp_analysis(
   }
   if (scale_flags["scaleAlpha"] && !is.null(gibbs_cov)) {
     arr <- if (is_std) gibbs_cor else gibbs_cov
-    scale_chains$scaleAlpha <- apply(arr, c(1L, 2L), Bayesrel:::applyalpha)
+    scale_chains$scaleAlpha <- apply(arr, c(1L, 2L), .apply_alpha_safe)
   }
   if (scale_flags["scaleLambda2"] && !is.null(gibbs_cov)) {
     arr <- if (is_std) gibbs_cor else gibbs_cov
-    scale_chains$scaleLambda2 <- apply(arr, c(1L, 2L), Bayesrel:::applylambda2)
+    scale_chains$scaleLambda2 <- apply(arr, c(1L, 2L), .apply_lambda2_safe)
   }
   if (scale_flags["scaleSplithalf"] && !is.null(gibbs_cov)) {
     splits <- .odd_even_splits(k)
@@ -570,7 +570,7 @@ reliabilityUnidimensionalBayesian <- jaspNg::jasp_analysis(
 
     if (item_flags["itemDeletedAlpha"]) {
       if (k > 2L && !is.null(gibbs_cov)) {
-        ms <- cov_item_drop(if (is_std) gibbs_cor else gibbs_cov, Bayesrel:::applyalpha)
+        ms <- cov_item_drop(if (is_std) gibbs_cor else gibbs_cov, .apply_alpha_safe)
         item_samps$itemDeletedAlpha <- ms
         item_est$itemDeletedAlpha <- apply(ms, 2L, .point_est_val, method = pt_method)
         hpds <- apply(ms, 2L, .hpd_coda, prob = ci_item)
@@ -583,7 +583,7 @@ reliabilityUnidimensionalBayesian <- jaspNg::jasp_analysis(
 
     if (item_flags["itemDeletedLambda2"]) {
       if (k > 2L && !is.null(gibbs_cov)) {
-        ms <- cov_item_drop(if (is_std) gibbs_cor else gibbs_cov, Bayesrel:::applylambda2)
+        ms <- cov_item_drop(if (is_std) gibbs_cor else gibbs_cov, .apply_lambda2_safe)
         item_samps$itemDeletedLambda2 <- ms
         item_est$itemDeletedLambda2 <- apply(ms, 2L, .point_est_val, method = pt_method)
         hpds <- apply(ms, 2L, .hpd_coda, prob = ci_item)

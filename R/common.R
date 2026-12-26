@@ -326,21 +326,62 @@
   all(ev >= -tol * abs(ev[1L]))
 }
 
+# ── Scale-invariant covariance & item-matrix helpers (1e±100 safety) ──────────
+
+.scale_cov_mat <- function(C) {
+  C <- as.matrix(C)
+  d <- diag(C)
+  sc <- max(abs(d[is.finite(d)]), 0)
+  if (!is.finite(sc) || sc <= 0 || (sc >= 1e-6 && sc <= 1e6)) return(C)
+  C / sc
+}
+
+.scale_item_matrix <- function(X) {
+  mat <- as.matrix(X)
+  sds <- apply(mat, 2L, function(v) stats::sd(v, na.rm = TRUE))
+  sc <- max(sds[is.finite(sds)], 0)
+  if (!is.finite(sc) || sc <= 0 || (sc >= 1e-3 && sc <= 1e3)) {
+    return(list(X = mat, scale = 1.0))
+  }
+  list(X = mat / sc, scale = sc)
+}
+
+.apply_alpha_safe <- function(C) {
+  Bayesrel:::applyalpha(.scale_cov_mat(C))
+}
+
+.apply_lambda2_safe <- function(C) {
+  Bayesrel:::applylambda2(.scale_cov_mat(C))
+}
+
 # ── Unidimensional Frequentist analytic SEs (van der Ark, 2024) ───────────────
 
 .se_var <- function(x, eps = 1e-16) {
   x <- stats::na.omit(as.numeric(x))
   N <- length(x)
   if (N < 2L) return(NA_real_)
-  d <- ((x - mean(x))^2 - stats::var(x)) / (N - 1)
+  xc <- x - mean(x)
+  sc <- max(abs(xc))
+  if (!is.finite(sc) || sc == 0) return(NA_real_)
+  s_use <- if (sc < 1e-3 || sc > 1e3) sc else 1.0
+  xs <- if (s_use != 1.0) xc / s_use else xc
+  d <- (xs^2 - stats::var(xs)) / (N - 1)
   V <- sum(d^2) - sum(outer(d, d)) / N
-  if (!is.finite(V) || V < eps) NA_real_ else sqrt(V)
+  if (!is.finite(V) || V < eps) NA_real_ else sqrt(V) * s_use * s_use
 }
 
 .se_sd <- function(x, eps = 1e-16) {
-  sv <- .se_var(x, eps = eps)
-  s <- stats::sd(x, na.rm = TRUE)
-  if (!is.finite(sv) || !is.finite(s) || s == 0) NA_real_ else sv / (2 * s)
+  x <- stats::na.omit(as.numeric(x))
+  N <- length(x)
+  if (N < 2L) return(NA_real_)
+  xc <- x - mean(x)
+  sc <- max(abs(xc))
+  if (!is.finite(sc) || sc == 0) return(NA_real_)
+  s_use <- if (sc < 1e-3 || sc > 1e3) sc else 1.0
+  xs <- if (s_use != 1.0) xc / s_use else xc
+  sv <- .se_var(xs, eps = eps)
+  s <- stats::sd(xs)
+  if (!is.finite(sv) || !is.finite(s) || s == 0) NA_real_ else (sv / (2 * s)) * s_use
 }
 
 .var_cm_parts <- function(X, eps = 1e-16) {
@@ -416,6 +457,7 @@
 }
 
 .se_lambda1 <- function(X, eps = 1e-16, scale_threshold = 10L) {
+  X <- .scale_item_matrix(X)$X
   D <- function(x) diag(as.numeric(x), nrow = length(x), ncol = length(x))
   J <- ncol(X)
   g0 <- matrix(stats::var(X))
@@ -439,12 +481,14 @@
 }
 
 .lambda2_sample <- function(X) {
+  X <- .scale_item_matrix(X)$X
   J <- ncol(X)
   C <- stats::var(X)
   ((sum(C) - sum(diag(C))) + sqrt((J / (J - 1)) * (sum(C^2) - sum(diag(C^2))))) / sum(C)
 }
 
 .se_lambda2 <- function(X, eps = 1e-16, scale_threshold = 10L) {
+  X <- .scale_item_matrix(X)$X
   J <- ncol(X)
   C <- stats::var(X)
   C_off <- C
@@ -461,6 +505,7 @@
 }
 
 .se_avg_inter_item_cor <- function(X, scale_threshold = 10L) {
+  X <- .scale_item_matrix(X)$X
   J <- ncol(X)
   C <- stats::var(X)
   R <- stats::cov2cor(C)
@@ -475,6 +520,7 @@
 }
 
 .splithalf_cor <- function(R, splits, standardized = FALSE) {
+  R <- .scale_cov_mat(R)
   R_AA <- R[splits[[1L]], splits[[1L]], drop = FALSE]
   R_BB <- R[splits[[2L]], splits[[2L]], drop = FALSE]
   R_AB <- R[splits[[1L]], splits[[2L]], drop = FALSE]
@@ -494,6 +540,7 @@
 }
 
 .se_splithalf <- function(X, splits, standardized = FALSE, scale_threshold = 10L) {
+  X <- .scale_item_matrix(X)$X
   J <- ncol(X)
   C <- stats::cov(X)
   vecC <- as.vector(C)
@@ -539,6 +586,7 @@
 # ── Single-factor Omega CFA & PFA helpers ─────────────────────────────────────
 
 .apply_omega_pfa <- function(m, loadings = FALSE) {
+  m <- .scale_cov_mat(m)
   f <- try(Bayesrel:::pfaArma(m), silent = TRUE)
   if (inherits(f, "try-error")) {
     om <- NA_real_
@@ -575,7 +623,7 @@
 .omega_freq_data <- function(data, interval = 0.95, pairwise = FALSE, standardized = FALSE) {
   p <- ncol(data)
   spec <- .omega_single_factor_syntax(p)
-  dat <- as.data.frame(data)
+  dat <- as.data.frame(.scale_item_matrix(data)$X)
   colnames(dat) <- spec$names
 
   fit <- if (isTRUE(pairwise)) {
@@ -632,6 +680,7 @@
 }
 
 .apply_omega_cov <- function(cc, missing = "listwise") {
+  cc <- .scale_cov_mat(cc)
   p <- ncol(cc)
   spec <- .omega_single_factor_syntax(p)
   rownames(cc) <- spec$names

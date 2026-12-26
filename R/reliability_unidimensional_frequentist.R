@@ -168,9 +168,9 @@ ReliabilityUnidimensionalFrequentistOptions <- jaspNg::jasp_options(
       }
     }
   } else if (identical(coef_name, "scaleAlpha")) {
-    for (i in seq_len(n_boot)) out_v[i] <- Bayesrel:::applyalpha(mats[i, , ])
+    for (i in seq_len(n_boot)) out_v[i] <- .apply_alpha_safe(mats[i, , ])
   } else if (identical(coef_name, "scaleLambda2")) {
-    for (i in seq_len(n_boot)) out_v[i] <- Bayesrel:::applylambda2(mats[i, , ])
+    for (i in seq_len(n_boot)) out_v[i] <- .apply_lambda2_safe(mats[i, , ])
   } else if (identical(coef_name, "scaleSplithalf")) {
     splits <- .odd_even_splits(k)
     for (i in seq_len(n_boot)) out_v[i] <- .splithalf_cor(mats[i, , ], splits = splits, standardized = standardized)
@@ -200,8 +200,8 @@ ReliabilityUnidimensionalFrequentistOptions <- jaspNg::jasp_options(
     out_v[b] <- switch(
       coef_name,
       itemDeletedOmega = if (identical(omega_method, "cfa")) .apply_omega_cov(m, missing = miss_arg) else .apply_omega_pfa(m, loadings = FALSE),
-      itemDeletedAlpha = Bayesrel:::applyalpha(m),
-      itemDeletedLambda2 = Bayesrel:::applylambda2(m),
+      itemDeletedAlpha = .apply_alpha_safe(m),
+      itemDeletedLambda2 = .apply_lambda2_safe(m),
       itemDeletedSplithalf = .splithalf_cor(m, splits = splits, standardized = standardized),
       NA_real_
     )
@@ -483,7 +483,7 @@ reliabilityUnidimensionalFrequentist <- jaspNg::jasp_analysis(
 
   pairwise_alpha_note_added <- FALSE
   if (scale_flags["scaleAlpha"]) {
-    est <- as.numeric(Bayesrel:::applyalpha(cc))
+    est <- as.numeric(.apply_alpha_safe(cc))
     if (is_boot) {
       samp <- .step_ruf_boot_scale_samples(boot_cov, "scaleAlpha", opts$omega_estimation_method, is_std, prep$pairwise)
       qs <- stats::quantile(samp, probs = probs_scale, na.rm = TRUE)
@@ -503,7 +503,7 @@ reliabilityUnidimensionalFrequentist <- jaspNg::jasp_analysis(
   }
 
   if (scale_flags["scaleLambda2"]) {
-    est <- as.numeric(Bayesrel:::applylambda2(cc))
+    est <- as.numeric(.apply_lambda2_safe(cc))
     if (is_boot) {
       samp <- .step_ruf_boot_scale_samples(boot_cov, "scaleLambda2", opts$omega_estimation_method, is_std, prep$pairwise)
       qs <- stats::quantile(samp, probs = probs_scale, na.rm = TRUE)
@@ -691,7 +691,7 @@ reliabilityUnidimensionalFrequentist <- jaspNg::jasp_analysis(
       est_v <- lo_v <- hi_v <- rep(NA_real_, k)
       if (k > 2L) {
         for (i in seq_len(k)) {
-          est_v[i] <- as.numeric(Bayesrel:::applyalpha(cc[-i, -i, drop = FALSE]))
+          est_v[i] <- as.numeric(.apply_alpha_safe(cc[-i, -i, drop = FALSE]))
           if (!is_boot) {
             if (prep$pairwise) {
               item_pw_note <- TRUE
@@ -717,7 +717,7 @@ reliabilityUnidimensionalFrequentist <- jaspNg::jasp_analysis(
       if (k > 2L) {
         pw_l2 <- FALSE
         for (i in seq_len(k)) {
-          est_v[i] <- as.numeric(Bayesrel:::applylambda2(cc[-i, -i, drop = FALSE]))
+          est_v[i] <- as.numeric(.apply_lambda2_safe(cc[-i, -i, drop = FALSE]))
           if (!is_boot) {
             if (prep$pairwise) {
               pw_l2 <- TRUE

@@ -155,7 +155,7 @@ StandardErrorOfMeasurementOptions <- jaspNg::jasp_options(
             min(all_vals), max(all_vals))
   }
 
-  alpha_def <- as.numeric(Bayesrel:::applyalpha(stats::cov(X_mat)))
+  alpha_def <- as.numeric(.apply_alpha_safe(stats::cov(X_mat)))
   sd_sum <- stats::sd(rowSums(X_mat))
 
   list(
@@ -306,7 +306,7 @@ StandardErrorOfMeasurementOptions <- jaspNg::jasp_options(
   x <- .sem_number_correct(prep$scores, prep$counts, bin)
   S <- rowSums(bin$X)
   kr21 <- nit / (nit - 1) * (1 - (mean(S) * (nit - mean(S))) / (nit * stats::var(S)))
-  rel <- if (isTRUE(user_rel)) as.numeric(rel_val) else as.numeric(Bayesrel:::applyalpha(stats::cov(bin$X)))
+  rel <- if (isTRUE(user_rel)) as.numeric(rel_val) else as.numeric(.apply_alpha_safe(stats::cov(bin$X)))
   correction <- (1 - rel) / (1 - kr21)
   sem <- bin$step * sqrt(pmax(0, x * (nit - x) / (nit - 1) * correction))
   cbind(score = prep$scores, sem = as.numeric(sem))
