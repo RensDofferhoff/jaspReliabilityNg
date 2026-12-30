@@ -139,7 +139,7 @@ ReliabilityMultidimensionalFrequentistOptions <- jaspNg::jasp_options(
     }
     samples
   }
-  if (!is.null(seed)) jaspNg::jasp_with_seed(as.integer(seed), run_loop()) else run_loop()
+  jaspNg::jasp_with_optional_seed(!is.null(seed), seed, run_loop())
 }
 
 .step_rmf_boot <- jaspNg::jasp_step(cache = "always") %jasp% function(

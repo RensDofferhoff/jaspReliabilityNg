@@ -128,7 +128,7 @@ ReliabilityMultidimensionalBayesianOptions <- jaspNg::jasp_options(
     }
     list(ok = TRUE, fit = fit)
   }
-  if (!is.null(seed)) jaspNg::jasp_with_seed(as.integer(seed), run_it()) else run_it()
+  jaspNg::jasp_with_optional_seed(!is.null(seed), seed, run_it())
 }
 
 .step_rmb_fit <- jaspNg::jasp_step(cache = "always") %jasp% function(
@@ -202,7 +202,7 @@ ReliabilityMultidimensionalBayesianOptions <- jaspNg::jasp_options(
     ps <- try(prior_fn(fit_obj, nsamp = 2000L), silent = TRUE)
     if (inherits(ps, "try-error")) NULL else ps
   }
-  if (!is.null(seed)) jaspNg::jasp_with_seed(as.integer(seed), run_it()) else run_it()
+  jaspNg::jasp_with_optional_seed(!is.null(seed), seed, run_it())
 }
 
 .step_rmb_prior_samples <- jaspNg::jasp_step(cache = "always") %jasp% function(fit_obj, seed) {
@@ -232,7 +232,7 @@ ReliabilityMultidimensionalBayesianOptions <- jaspNg::jasp_options(
       hi  = apply(ee_impl, 2L, stats::quantile, probs = 0.975)
     )
   }
-  if (!is.null(seed)) jaspNg::jasp_with_seed(as.integer(seed), run_it()) else run_it()
+  jaspNg::jasp_with_optional_seed(!is.null(seed), seed, run_it())
 }
 
 .step_rmb_ppc <- jaspNg::jasp_step(cache = "always") %jasp% function(prep, impl_covs, na_action, seed) {

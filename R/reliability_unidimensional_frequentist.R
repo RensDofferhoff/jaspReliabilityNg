@@ -125,7 +125,7 @@ ReliabilityUnidimensionalFrequentistOptions <- jaspNg::jasp_options(
     }
     boot_cov
   }
-  if (!is.null(seed)) jaspNg::jasp_with_seed(as.integer(seed), run_loop()) else run_loop()
+  jaspNg::jasp_with_optional_seed(!is.null(seed), seed, run_loop())
 }
 
 .step_ruf_boot_cov <- jaspNg::jasp_step(cache = "always") %jasp% function(prep, n_boot, boot_type, seed) {
@@ -151,7 +151,7 @@ ReliabilityUnidimensionalFrequentistOptions <- jaspNg::jasp_options(
   use_cor <- isTRUE(standardized) && !(coef_name %in% c("scaleSplithalf"))
   mats <- if (use_cor) {
     out <- boot_cov
-    for (i in seq_len(n_boot)) out[i, , ] <- stats::cov2cor(boot_cov[i, , ])
+    for (i in seq_len(n_boot)) out[i, , ] <- jaspStatsNg::js_cov2cor(boot_cov[i, , ])
     out
   } else {
     boot_cov
@@ -177,7 +177,7 @@ ReliabilityUnidimensionalFrequentistOptions <- jaspNg::jasp_options(
   } else if (identical(coef_name, "averageInterItemCorrelation")) {
     lt <- lower.tri(boot_cov[1L, , ])
     for (i in seq_len(n_boot)) {
-      cm <- stats::cov2cor(boot_cov[i, , ])
+      cm <- jaspStatsNg::js_cov2cor(boot_cov[i, , ])
       out_v[i] <- mean(cm[lt])
     }
   }
@@ -196,7 +196,7 @@ ReliabilityUnidimensionalFrequentistOptions <- jaspNg::jasp_options(
   for (b in seq_len(n_boot)) {
     if ((b %% 25L) == 0L) jaspNg::jasp_check_cancelled()
     m <- boot_cov[b, -drop_idx, -drop_idx, drop = TRUE]
-    if (use_cor) m <- stats::cov2cor(m)
+    if (use_cor) m <- jaspStatsNg::js_cov2cor(m)
     out_v[b] <- switch(
       coef_name,
       itemDeletedOmega = if (identical(omega_method, "cfa")) .apply_omega_cov(m, missing = miss_arg) else .apply_omega_pfa(m, loadings = FALSE),
@@ -232,7 +232,7 @@ ReliabilityUnidimensionalFrequentistOptions <- jaspNg::jasp_options(
     }
     out
   }
-  if (!is.null(seed)) jaspNg::jasp_with_seed(as.integer(seed), run_loop()) else run_loop()
+  jaspNg::jasp_with_optional_seed(!is.null(seed), seed, run_loop())
 }
 
 .step_ruf_boot_splithalf_complete <- jaspNg::jasp_step(cache = "always") %jasp% function(
@@ -272,7 +272,7 @@ ReliabilityUnidimensionalFrequentistOptions <- jaspNg::jasp_options(
     }
     out
   }
-  if (!is.null(seed)) jaspNg::jasp_with_seed(as.integer(seed), run_loop()) else run_loop()
+  jaspNg::jasp_with_optional_seed(!is.null(seed), seed, run_loop())
 }
 
 .step_ruf_boot_item_rest <- jaspNg::jasp_step(cache = "always") %jasp% function(prep, n_boot, boot_type, seed) {

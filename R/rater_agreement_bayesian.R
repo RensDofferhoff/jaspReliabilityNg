@@ -133,7 +133,7 @@ RaterAgreementBayesianOptions <- jaspNg::jasp_options(
       n_dropped = as.integer(sum(!fin))
     )
   }
-  if (!is.null(seed)) jaspNg::jasp_with_seed(as.integer(seed), run_draws()) else run_draws()
+  jaspNg::jasp_with_optional_seed(!is.null(seed), seed, run_draws())
 }
 
 .step_rab_pair_samples <- jaspNg::jasp_step(cache = "always") %jasp% function(

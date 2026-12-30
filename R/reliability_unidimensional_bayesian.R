@@ -119,7 +119,7 @@ ReliabilityUnidimensionalBayesianOptions <- jaspNg::jasp_options(
     }
     out$cov_mat
   }
-  if (!is.null(seed)) jaspNg::jasp_with_seed(as.integer(seed), run_it()) else run_it()
+  jaspNg::jasp_with_optional_seed(!is.null(seed), seed, run_it())
 }
 
 .step_rub_cov_sampler <- jaspNg::jasp_step(cache = "always") %jasp% function(
@@ -143,7 +143,7 @@ ReliabilityUnidimensionalBayesianOptions <- jaspNg::jasp_options(
     }
     list(loadings = out$lambda, residuals = out$psi, factor_var = out$phi)
   }
-  if (!is.null(seed)) jaspNg::jasp_with_seed(as.integer(seed), run_it()) else run_it()
+  jaspNg::jasp_with_optional_seed(!is.null(seed), seed, run_it())
 }
 
 .step_rub_omega_scale <- jaspNg::jasp_step(cache = "always") %jasp% function(
@@ -168,9 +168,9 @@ ReliabilityUnidimensionalBayesianOptions <- jaspNg::jasp_options(
     tmp_cov <- Bayesrel:::covSamp(help_dat, samples, burnin, thinning, chains, FALSE, cb, k0 = k0, df0 = df_eff)$cov_mat
     dd <- dim(tmp_cov)
     arr <- array(tmp_cov, c(dd[1L] * dd[2L], dd[3L], dd[4L]))
-    apply(arr, 1L, function(m) stats::cov2cor(m)[2L, 1L])
+    apply(arr, 1L, function(m) jaspStatsNg::js_cov2cor(m)[2L, 1L])
   }
-  if (!is.null(seed)) jaspNg::jasp_with_seed(as.integer(seed), run_it()) else run_it()
+  jaspNg::jasp_with_optional_seed(!is.null(seed), seed, run_it())
 }
 
 .step_rub_item_rest_one <- jaspNg::jasp_step(cache = "always") %jasp% function(
@@ -229,7 +229,7 @@ ReliabilityUnidimensionalBayesianOptions <- jaspNg::jasp_options(
     list(pairwise = FALSE, lr = Dtm, srmr = srmr, rmsea = as.vector(rmsea),
          cfi = as.vector(cfis), tli = as.vector(tlis))
   }
-  if (!is.null(seed)) jaspNg::jasp_with_seed(as.integer(seed), run_null()) else run_null()
+  jaspNg::jasp_with_optional_seed(!is.null(seed), seed, run_null())
 }
 
 .step_rub_omega_fit <- jaspNg::jasp_step(cache = "always") %jasp% function(
@@ -262,7 +262,7 @@ ReliabilityUnidimensionalBayesianOptions <- jaspNg::jasp_options(
       if ((i %% 200L) == 0L) jaspNg::jasp_check_cancelled()
       cm <- LaplacesDemon::rinvwishart(v0, T0)
       if (isTRUE(standardized) && !identical(coef_name, "scaleSplithalf")) {
-        cm <- stats::cov2cor(cm)
+        cm <- jaspStatsNg::js_cov2cor(cm)
       }
       m[i, , ] <- cm
     }
@@ -271,7 +271,7 @@ ReliabilityUnidimensionalBayesianOptions <- jaspNg::jasp_options(
     splits <- .odd_even_splits(k)
     apply(m, 1L, .splithalf_cor, splits = splits, standardized = standardized)
   }
-  if (!is.null(seed)) jaspNg::jasp_with_seed(as.integer(seed), run_it()) else run_it()
+  jaspNg::jasp_with_optional_seed(!is.null(seed), seed, run_it())
 }
 
 .step_rub_sample_prior <- jaspNg::jasp_step(cache = "always") %jasp% function(
@@ -301,7 +301,7 @@ ReliabilityUnidimensionalBayesianOptions <- jaspNg::jasp_options(
       hi  = apply(ee_impl, 2L, stats::quantile, probs = 0.975)
     )
   }
-  if (!is.null(seed)) jaspNg::jasp_with_seed(as.integer(seed), run_it()) else run_it()
+  jaspNg::jasp_with_optional_seed(!is.null(seed), seed, run_it())
 }
 
 .step_rub_ppc <- jaspNg::jasp_step(cache = "always") %jasp% function(prep, sf_res, seed) {
@@ -427,7 +427,7 @@ reliabilityUnidimensionalBayesian <- jaspNg::jasp_analysis(
       gibbs_cor <- gibbs_cov
       for (ci in seq_len(dim(gibbs_cov)[1L])) {
         for (cj in seq_len(dim(gibbs_cov)[2L])) {
-          gibbs_cor[ci, cj, , ] <- stats::cov2cor(gibbs_cov[ci, cj, , ])
+          gibbs_cor[ci, cj, , ] <- jaspStatsNg::js_cov2cor(gibbs_cov[ci, cj, , ])
         }
       }
     }

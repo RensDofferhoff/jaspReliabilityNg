@@ -74,38 +74,27 @@
 }
 
 .coerce_to_numeric <- function(x) {
-  if (is.numeric(x)) return(as.numeric(x))
-  x_char <- as.character(x)
-  x_num <- suppressWarnings(as.numeric(x_char))
-  if (is.factor(x) || is.ordered(x)) {
-    non_miss <- !is.na(x_char) & nzchar(x_char)
-    if (all(!is.na(x_num[non_miss]))) return(x_num)
-    return(as.numeric(x))
+  x_num <- jaspNg::jasp_to_numeric(x)
+  if (is.factor(x)) {
+    non_miss <- !is.na(x) & nzchar(trimws(as.character(x)))
+    if (any(is.na(x_num[non_miss]))) return(as.numeric(x))
   }
   x_num
 }
 
 .make_alias_map <- function(cols, data, prefix = "v") {
-  cols <- unique(as.character(cols))
-  safe <- paste0(prefix, seq_along(cols))
-  disp <- .disp_names(data, cols)
+  am <- jaspNg::jasp_alias_map(cols, prefix = prefix)
+  disp <- .disp_names(data, am$cols)
+  safe <- unname(am$to_safe)
   list(
-    tokens          = cols,
+    tokens          = am$cols,
     safe            = safe,
     display         = disp,
-    token_to_safe   = stats::setNames(safe, cols),
-    safe_to_token   = stats::setNames(cols, safe),
+    token_to_safe   = am$to_safe,
+    safe_to_token   = am$to_orig,
     safe_to_display = stats::setNames(disp, safe),
-    token_to_disp   = stats::setNames(disp, cols)
+    token_to_disp   = stats::setNames(disp, am$cols)
   )
-}
-
-.with_optional_seed <- function(set_seed, seed, expr) {
-  if (isTRUE(set_seed)) {
-    jaspNg::jasp_with_seed(as.integer(seed), expr)
-  } else {
-    force(expr)
-  }
 }
 
 # ── Shared reliability data validation & reverse scoring ──────────────────────
@@ -130,7 +119,7 @@
         "Variable '%s' has fewer than 3 valid observations (%d).", disp_names[j], n_ok
       ))
     }
-    s <- stats::sd(v, na.rm = TRUE)
+    s <- jaspStatsNg::js_safe_std(v)
     if (!is.finite(s) || s == 0) {
       jaspNg::jasp_validation_error(sprintf("Variable '%s' has zero variance.", disp_names[j]))
     }
@@ -255,17 +244,9 @@
 
 # ── Scale-invariant covariance & item-matrix helpers (1e±100 safety) ──────────
 
-.scale_cov_mat <- function(C) {
-  C <- as.matrix(C)
-  d <- diag(C)
-  sc <- max(abs(d[is.finite(d)]), 0)
-  if (!is.finite(sc) || sc <= 0 || (sc >= 1e-6 && sc <= 1e6)) return(C)
-  C / sc
-}
-
 .scale_item_matrix <- function(X) {
   mat <- as.matrix(X)
-  sds <- apply(mat, 2L, function(v) stats::sd(v, na.rm = TRUE))
+  sds <- apply(mat, 2L, jaspStatsNg::js_safe_std)
   sc <- max(sds[is.finite(sds)], 0)
   if (!is.finite(sc) || sc <= 0 || (sc >= 1e-3 && sc <= 1e3)) {
     return(list(X = mat, scale = 1.0))
@@ -274,11 +255,11 @@
 }
 
 .apply_alpha_safe <- function(C) {
-  Bayesrel:::applyalpha(.scale_cov_mat(C))
+  Bayesrel:::applyalpha(jaspStatsNg::js_scale_cov_mat(C)$scaled)
 }
 
 .apply_lambda2_safe <- function(C) {
-  Bayesrel:::applylambda2(.scale_cov_mat(C))
+  Bayesrel:::applylambda2(jaspStatsNg::js_scale_cov_mat(C)$scaled)
 }
 
 # ── Unidimensional Frequentist analytic SEs (van der Ark, 2024) ───────────────
@@ -435,7 +416,7 @@
   X <- .scale_item_matrix(X)$X
   J <- ncol(X)
   C <- stats::var(X)
-  R <- stats::cov2cor(C)
+  R <- jaspStatsNg::js_cov2cor(C)
   m <- J * (J - 1)
   dC <- diag(C)
   sqrtOuter <- sqrt(outer(dC, dC))
@@ -447,7 +428,7 @@
 }
 
 .splithalf_cor <- function(R, splits, standardized = FALSE) {
-  R <- .scale_cov_mat(R)
+  R <- jaspStatsNg::js_scale_cov_mat(R)$scaled
   R_AA <- R[splits[[1L]], splits[[1L]], drop = FALSE]
   R_BB <- R[splits[[2L]], splits[[2L]], drop = FALSE]
   R_AB <- R[splits[[1L]], splits[[2L]], drop = FALSE]
@@ -501,19 +482,14 @@
 }
 
 .conf_cor_z <- function(cr, n, alpha) {
-  if (!is.finite(cr) || is.na(n) || n <= 3L || abs(cr) >= 1) return(c(NA_real_, NA_real_))
-  zcor <- 0.5 * log((1 + cr) / (1 - cr))
-  seZcor <- 1 / sqrt(n - 3)
-  qq <- stats::qnorm(1 - (1 - alpha) / 2)
-  zlow <- zcor - qq * seZcor
-  zup <- zcor + qq * seZcor
-  c((exp(2 * zlow) - 1) / (exp(2 * zlow) + 1), (exp(2 * zup) - 1) / (exp(2 * zup) + 1))
+  if (!is.finite(cr) || abs(cr) >= 1) return(c(NA_real_, NA_real_))
+  unname(jaspStatsNg::js_correlation_ci(r = cr, n = n, method = "pearson", ci_level = alpha))
 }
 
 # ── Single-factor Omega CFA & PFA helpers ─────────────────────────────────────
 
 .apply_omega_pfa <- function(m, loadings = FALSE) {
-  m <- .scale_cov_mat(m)
+  m <- jaspStatsNg::js_scale_cov_mat(m)$scaled
   f <- try(Bayesrel:::pfaArma(m), silent = TRUE)
   if (inherits(f, "try-error")) {
     om <- NA_real_
@@ -524,7 +500,7 @@
     om <- sum(l_fa)^2 / (sum(l_fa)^2 + sum(er_fa))
     if (!is.finite(om) || om < 0 || om > 1) om <- NA_real_
     if (isTRUE(loadings)) {
-      mm <- stats::cov2cor(m)
+      mm <- jaspStatsNg::js_cov2cor(m)
       ff <- try(Bayesrel:::pfaArma(mm), silent = TRUE)
       l_fa <- if (inherits(ff, "try-error")) rep(NA_real_, ncol(m)) else as.numeric(ff$loadings)
     }
@@ -607,7 +583,7 @@
 }
 
 .apply_omega_cov <- function(cc, missing = "listwise") {
-  cc <- .scale_cov_mat(cc)
+  cc <- jaspStatsNg::js_scale_cov_mat(cc)$scaled
   p <- ncol(cc)
   spec <- .omega_single_factor_syntax(p)
   rownames(cc) <- spec$names

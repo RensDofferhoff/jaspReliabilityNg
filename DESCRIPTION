@@ -20,6 +20,7 @@ Imports:
     jaspBayesNg,
     jaspGraphsNg,
     jaspNg,
+    jaspStatsNg,
     lavaan,
     lme4,
     mirt,
@@ -34,4 +35,5 @@ Config/testthat/edition: 3
 Remotes:
     RensDofferhoff/jaspNg,
     RensDofferhoff/jaspGraphsNg,
-    RensDofferhoff/jaspBayesNg
+    RensDofferhoff/jaspBayesNg,
+    RensDofferhoff/jaspStatsNg

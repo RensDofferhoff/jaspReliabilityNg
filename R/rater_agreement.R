@@ -221,7 +221,7 @@ RaterAgreementOptions <- jaspNg::jasp_options(
     }
     alphas
   }
-  if (!is.null(seed)) jaspNg::jasp_with_seed(as.integer(seed), run_loop()) else run_loop()
+  jaspNg::jasp_with_optional_seed(!is.null(seed), seed, run_loop())
 }
 
 .step_ra_kripp_boot <- jaspNg::jasp_step(cache = "always") %jasp% function(
@@ -303,7 +303,7 @@ RaterAgreementOptions <- jaspNg::jasp_options(
     }
     ws
   }
-  if (!is.null(seed)) jaspNg::jasp_with_seed(as.integer(seed), run_loop()) else run_loop()
+  jaspNg::jasp_with_optional_seed(!is.null(seed), seed, run_loop())
 }
 
 .step_ra_kendall_boot <- jaspNg::jasp_step(cache = "always") %jasp% function(
