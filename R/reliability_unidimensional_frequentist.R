@@ -2,7 +2,7 @@
 
 ReliabilityUnidimensionalFrequentistOptions <- jaspNg::jasp_options(
   variables                      = jaspNg::opt_vars(default = character(0)),
-  ci_level                       = jaspNg::opt_number(default = 0.95),
+  ci_level                       = jaspNg::opt_ci(default = 0.95),
   scale_omega                    = jaspNg::opt_bool(default = TRUE),
   scale_alpha                    = jaspNg::opt_bool(default = FALSE),
   scale_lambda2                  = jaspNg::opt_bool(default = FALSE),
@@ -12,7 +12,7 @@ ReliabilityUnidimensionalFrequentistOptions <- jaspNg::jasp_options(
   scale_var                      = jaspNg::opt_bool(default = FALSE),
   scale_sd                       = jaspNg::opt_bool(default = FALSE),
   mean_sd_scores_method          = jaspNg::opt_enum(c("sumScores", "meanScores"), default = "sumScores"),
-  item_ci_level                  = jaspNg::opt_number(default = 0.95),
+  item_ci_level                  = jaspNg::opt_ci(default = 0.95),
   item_deleted_omega             = jaspNg::opt_bool(default = FALSE),
   item_deleted_alpha             = jaspNg::opt_bool(default = FALSE),
   item_deleted_lambda2           = jaspNg::opt_bool(default = FALSE),
@@ -315,8 +315,8 @@ reliabilityUnidimensionalFrequentist <- jaspNg::jasp_analysis(
 ) %jasp% function(data, opts) {
   report <- jaspNg::jasp_report()
   vars <- opts$variables
-  ci_level <- .norm_ci(opts$ci_level, 0.95)
-  item_ci_level <- .norm_ci(opts$item_ci_level, 0.95)
+  ci_level <- opts$ci_level
+  item_ci_level <- opts$item_ci_level
   ci_pct <- .fmt_ci_pct(ci_level)
   item_ci_pct <- .fmt_ci_pct(item_ci_level)
 
@@ -378,7 +378,7 @@ reliabilityUnidimensionalFrequentist <- jaspNg::jasp_analysis(
   if (length(vars) < 2L || (!any(scale_flags) && !any(item_flags))) {
     fn <- if (length(vars) < 2L) "Please enter at least 2 variables to do an analysis." else NULL
     report$table(id = "scale_table", title = "Frequentist Scale Reliability Statistics",
-                 columns = scale_cols, rows = list(), footnotes = .make_fn(fn, prefix = "ruf_fn"))
+                 columns = scale_cols, rows = list(), footnotes = fn)
     return(report)
   }
 
@@ -637,7 +637,7 @@ reliabilityUnidimensionalFrequentist <- jaspNg::jasp_analysis(
     title     = "Frequentist Scale Reliability Statistics",
     columns   = scale_cols,
     rows      = scale_rows,
-    footnotes = .make_fn(scale_fns, prefix = "ruf_scale")
+    footnotes = scale_fns
   )
 
   # ── Compute Individual Item Statistics ──
@@ -855,7 +855,7 @@ reliabilityUnidimensionalFrequentist <- jaspNg::jasp_analysis(
       title     = "Frequentist Individual Item Reliability Statistics",
       columns   = item_cols,
       rows      = item_rows,
-      footnotes = .make_fn(item_fns, prefix = "ruf_item")
+      footnotes = item_fns
     )
   }
 

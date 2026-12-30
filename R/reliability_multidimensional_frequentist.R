@@ -1,9 +1,16 @@
 # Multidimensional Frequentist Reliability analysis for `jaspReliabilityNg`.
 
 ReliabilityMultidimensionalFrequentistOptions <- jaspNg::jasp_options(
-  factors                 = jaspNg::opt_any(default = list()),
+  factors                 = jaspNg::opt_list(
+    default = list(),
+    item_schema = jaspNg::jasp_options(
+      indicators = jaspNg::opt_vars(default = character(0)),
+      name       = jaspNg::opt_string(default = ""),
+      title      = jaspNg::opt_string(default = "")
+    )
+  ),
   model_type              = jaspNg::opt_enum(c("secondOrder", "biFactor", "correlated"), default = "secondOrder"),
-  ci_level                = jaspNg::opt_number(default = 0.95),
+  ci_level                = jaspNg::opt_ci(default = 0.95),
   mean_sd_scores_method   = jaspNg::opt_enum(c("sumScores", "meanScores"), default = "sumScores"),
   item_dropped_omega_t    = jaspNg::opt_bool(default = FALSE),
   item_dropped_omega_h    = jaspNg::opt_bool(default = FALSE),
@@ -193,11 +200,11 @@ reliabilityMultidimensionalFrequentist <- jaspNg::jasp_analysis(
   input_mode = "single"
 ) %jasp% function(data, opts) {
   report <- jaspNg::jasp_report()
-  factors <- .parse_factors(opts$factors)
+  factors <- opts$factors
   all_items <- .multidim_get_items(factors)
   ready <- .multidim_ready(factors)
   model_type <- opts$model_type
-  ci_level <- .norm_ci(opts$ci_level, 0.95)
+  ci_level <- opts$ci_level
   ci_pct <- .fmt_ci_pct(ci_level)
   ci_over <- sprintf("%s%% CI", ci_pct)
 
@@ -214,7 +221,7 @@ reliabilityMultidimensionalFrequentist <- jaspNg::jasp_analysis(
       title     = "Frequentist Scale Reliability Statistics",
       columns   = scale_cols,
       rows      = list(),
-      footnotes = .make_fn("Please assign at least two factors with at least two items each.", prefix = "rmf_fn")
+      footnotes = "Please assign at least two factors with at least two items each."
     )
     return(report)
   }
@@ -313,7 +320,7 @@ reliabilityMultidimensionalFrequentist <- jaspNg::jasp_analysis(
     title     = "Frequentist Scale Reliability Statistics",
     columns   = scale_cols,
     rows      = scale_rows,
-    footnotes = .make_fn(scale_fns, prefix = "rmf_scale")
+    footnotes = scale_fns
   )
 
   # 2. Item Table
@@ -383,7 +390,7 @@ reliabilityMultidimensionalFrequentist <- jaspNg::jasp_analysis(
       title     = "Frequentist Individual Item Reliability Statistics",
       columns   = item_cols,
       rows      = item_rows,
-      footnotes = .make_fn(item_fns, prefix = "rmf_item")
+      footnotes = item_fns
     )
   }
 
@@ -398,7 +405,7 @@ reliabilityMultidimensionalFrequentist <- jaspNg::jasp_analysis(
           jaspNg::jasp_col("value",   "Value",       "number")
         ),
         rows      = list(),
-        footnotes = .make_fn("The fit measures could not be computed for this factor model.", prefix = "rmf_fit")
+        footnotes = "The fit measures could not be computed for this factor model."
       )
     } else {
       lbls <- c("\u03c7\u00b2", "df", "p", "CFI", "TLI", "RMSEA",
@@ -416,7 +423,7 @@ reliabilityMultidimensionalFrequentist <- jaspNg::jasp_analysis(
           jaspNg::jasp_col("value",   "Value",       "number")
         ),
         rows      = fit_rows,
-        footnotes = .make_fn(diag_fns, prefix = "rmf_fit")
+        footnotes = diag_fns
       )
     }
   }
@@ -445,7 +452,7 @@ reliabilityMultidimensionalFrequentist <- jaspNg::jasp_analysis(
         title     = "Item Loadings",
         columns   = ic,
         rows      = irows,
-        footnotes = .make_fn(diag_fns, prefix = "rmf_load")
+        footnotes = diag_fns
       )
 
       if (second_order) {

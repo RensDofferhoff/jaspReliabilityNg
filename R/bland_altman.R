@@ -1,9 +1,9 @@
 # Bland-Altman Plots analysis for `jaspReliabilityNg`.
 
 BlandAltmanOptions <- jaspNg::jasp_options(
-  pairs                 = jaspNg::opt_any(default = list()),
+  pairs                 = jaspNg::opt_pairs(default = list(), drop_empty = FALSE),
   ci                    = jaspNg::opt_bool(default = FALSE),
-  ci_level              = jaspNg::opt_number(default = 0.95),
+  ci_level              = jaspNg::opt_ci(default = 0.95),
   ci_shading            = jaspNg::opt_bool(default = FALSE),
   ci_shading_with_colour = jaspNg::opt_bool(default = FALSE),
   bland_altman_table    = jaspNg::opt_bool(default = FALSE)
@@ -82,11 +82,11 @@ blandAltman <- jaspNg::jasp_analysis(
   input_mode = "single"
 ) %jasp% function(data, opts) {
   report <- jaspNg::jasp_report()
-  pairs <- .parse_pairs(opts$pairs)
+  pairs <- opts$pairs
   if (length(pairs) == 0L) return(report)
 
   ci_on    <- isTRUE(opts$ci)
-  ci_level <- .norm_ci(opts$ci_level, 0.95)
+  ci_level <- opts$ci_level
   ci_pct   <- .fmt_ci_pct(ci_level)
   show_tbl <- isTRUE(opts$bland_altman_table)
 
@@ -114,7 +114,7 @@ blandAltman <- jaspNg::jasp_analysis(
   # Emit plots section
   .add_section(report, "plots_bland_altman", "Bland-Altman Plots", function(plot_sec) {
     for (res in pair_results) {
-      pid <- jaspNg::jasp_slug_id(paste0("ba_plot_", res$idx))
+      pid <- jaspNg::jasp_safe_slug_id("ba_plot", idx = res$idx)
       if (!isTRUE(res$ok)) {
         plot_sec$text(paste0(pid, "_err"), content = res$error, title = res$title)
         next
@@ -133,7 +133,7 @@ blandAltman <- jaspNg::jasp_analysis(
   if (show_tbl) {
     .add_section(report, "tables_bland_altman", "Bland-Altman Tables", function(tbl_sec) {
       for (res in pair_results) {
-        tid <- jaspNg::jasp_slug_id(paste0("ba_table_", res$idx))
+        tid <- jaspNg::jasp_safe_slug_id("ba_table", idx = res$idx)
         cols <- list(
           jaspNg::jasp_col("names", "Bias & Limits", "string"),
           jaspNg::jasp_col("agree", "Point Value", "number")
@@ -148,7 +148,7 @@ blandAltman <- jaspNg::jasp_analysis(
             title     = res$title,
             columns   = cols,
             rows      = list(),
-            footnotes = .make_fn(res$error, prefix = tid)
+            footnotes = res$error
           )
           next
         }
@@ -171,7 +171,7 @@ blandAltman <- jaspNg::jasp_analysis(
           title     = res$title,
           columns   = cols,
           rows      = rows,
-          footnotes = .make_fn(sprintf("The analysis used %d complete pairs of measurements.", res$obs), prefix = tid)
+          footnotes = sprintf("The analysis used %d complete pairs of measurements.", res$obs)
         )
       }
     })

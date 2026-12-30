@@ -1,9 +1,16 @@
 # Multidimensional Bayesian Reliability analysis for `jaspReliabilityNg`.
 
 ReliabilityMultidimensionalBayesianOptions <- jaspNg::jasp_options(
-  factors                        = jaspNg::opt_any(default = list()),
+  factors                        = jaspNg::opt_list(
+    default = list(),
+    item_schema = jaspNg::jasp_options(
+      indicators = jaspNg::opt_vars(default = character(0)),
+      name       = jaspNg::opt_string(default = ""),
+      title      = jaspNg::opt_string(default = "")
+    )
+  ),
   model_type                     = jaspNg::opt_enum(c("secondOrder", "biFactor", "correlated"), default = "secondOrder"),
-  ci_level                       = jaspNg::opt_number(default = 0.95),
+  ci_level                       = jaspNg::opt_ci(default = 0.95),
   mean_sd_scores_method          = jaspNg::opt_enum(c("sumScores", "meanScores"), default = "sumScores"),
   item_dropped_omega_t           = jaspNg::opt_bool(default = FALSE),
   item_dropped_omega_h           = jaspNg::opt_bool(default = FALSE),
@@ -17,7 +24,7 @@ ReliabilityMultidimensionalBayesianOptions <- jaspNg::jasp_options(
   posterior_plot_shaded          = jaspNg::opt_bool(default = FALSE),
   posterior_predictive_check     = jaspNg::opt_bool(default = FALSE),
   fit_measures                   = jaspNg::opt_bool(default = FALSE),
-  fit_measures_ci_level          = jaspNg::opt_number(default = 0.90),
+  fit_measures_ci_level          = jaspNg::opt_ci(default = 0.90),
   fit_measures_cutoff_rmsea      = jaspNg::opt_number(default = 0.08, min = 0.0, max = 1.0),
   reverse_scaled_items           = jaspNg::opt_vars(default = character(0)),
   ig_shape_manifest              = jaspNg::opt_int(default = 2L, min = 0L, max = 100L),
@@ -239,11 +246,11 @@ reliabilityMultidimensionalBayesian <- jaspNg::jasp_analysis(
   input_mode = "single"
 ) %jasp% function(data, opts) {
   report <- jaspNg::jasp_report()
-  factors <- .parse_factors(opts$factors)
+  factors <- opts$factors
   all_items <- .multidim_get_items(factors)
   ready <- .multidim_ready(factors)
   model_type <- opts$model_type
-  ci_level <- .norm_ci(opts$ci_level, 0.95)
+  ci_level <- opts$ci_level
   ci_pct <- .fmt_ci_pct(ci_level)
   ci_over <- sprintf("%s%% CI", ci_pct)
   pt_method <- opts$point_estimate
@@ -264,7 +271,7 @@ reliabilityMultidimensionalBayesian <- jaspNg::jasp_analysis(
       "Please assign at least two factors with at least two items each."
     }
     report$table(id = "scale_table", title = "Bayesian Scale Reliability Statistics",
-                 columns = scale_cols, rows = list(), footnotes = .make_fn(fn, prefix = "rmb_fn"))
+                 columns = scale_cols, rows = list(), footnotes = fn)
     return(report)
   }
 
@@ -355,7 +362,7 @@ reliabilityMultidimensionalBayesian <- jaspNg::jasp_analysis(
     title     = "Bayesian Scale Reliability Statistics",
     columns   = scale_cols,
     rows      = scale_rows,
-    footnotes = .make_fn(scale_fns, prefix = "rmb_scale")
+    footnotes = scale_fns
   )
 
   # 2. Individual Item Table
@@ -372,8 +379,11 @@ reliabilityMultidimensionalBayesian <- jaspNg::jasp_analysis(
       # Loop OUTSIDE cached step per dropped item
       for (i in seq_len(k)) {
         red_factors <- lapply(factors, function(f) {
-          f$indicators <- setdiff(f$indicators, all_items[i])
-          f
+          list(
+            indicators = setdiff(f$indicators, all_items[i]),
+            name       = f$name,
+            title      = f$title
+          )
         })
         if (!.multidim_ready(red_factors) || !is.null(.multidim_bifactor_error(red_factors, model_type, bayesian = TRUE))) {
           next
@@ -461,7 +471,7 @@ reliabilityMultidimensionalBayesian <- jaspNg::jasp_analysis(
       title     = "Bayesian Individual Item Reliability Statistics",
       columns   = item_cols,
       rows      = item_rows,
-      footnotes = .make_fn(item_fns, prefix = "rmb_item")
+      footnotes = item_fns
     )
   }
 
@@ -493,13 +503,13 @@ reliabilityMultidimensionalBayesian <- jaspNg::jasp_analysis(
         jaspNg::jasp_col("posterior",   "Posterior",   "number", overtitle = "Probability")
       ),
       rows      = prows,
-      footnotes = .make_fn(reord_fn, prefix = "rmb_prob")
+      footnotes = reord_fn
     )
   }
 
   # 4. Fit Measures Table
   if (isTRUE(opts$fit_measures)) {
-    ci_fit <- .norm_ci(opts$fit_measures_ci_level, 0.90)
+    ci_fit <- opts$fit_measures_ci_level
     fm <- .step_rmb_fit_measures(prep, fit, ci_fit, opts$fit_measures_cutoff_rmsea)
     fit_cols <- list(
       jaspNg::jasp_col("estimate", "Estimate", "string"),
@@ -509,7 +519,7 @@ reliabilityMultidimensionalBayesian <- jaspNg::jasp_analysis(
     )
     if (!isTRUE(fm$ok)) {
       report$table(id = "fit_table", title = "Fit Measures of the Factor Model",
-                   columns = fit_cols, rows = list(), footnotes = .make_fn(fm$error, prefix = "rmb_fit"))
+                   columns = fit_cols, rows = list(), footnotes = fm$error)
     } else {
       srmr_ci <- .hpd_coda(fm$srmr_samp, prob = ci_fit)
       cred_lbl <- sprintf("%s%% CI", .fmt_ci_pct(ci_fit))
@@ -530,7 +540,7 @@ reliabilityMultidimensionalBayesian <- jaspNg::jasp_analysis(
         ffn <- "B-LR and B-RMSEA are unavailable with Bayesian imputation. B-SRMR compares the fitted model to the pairwise covariance matrix."
       }
       report$table(id = "fit_table", title = "Fit Measures of the Factor Model",
-                   columns = fit_cols, rows = frows, footnotes = .make_fn(ffn, prefix = "rmb_fit"))
+                   columns = fit_cols, rows = frows, footnotes = ffn)
     }
   }
 
@@ -550,7 +560,7 @@ reliabilityMultidimensionalBayesian <- jaspNg::jasp_analysis(
         samps <- as.vector(cobj$chains)
         hpd <- .hpd_coda(samps, prob = ci_level)
         p_dens <- if (!is.null(prior_samps) && !is.null(prior_samps[[cobj$pkey]])) {
-          stats::density(prior_samps[[cobj$pkey]], from = 0, to = 1, n = 512L)
+          .kde_on_range(prior_samps[[cobj$pkey]], from = 0, to = 1, n_grid = 512L)
         } else NULL
         spec <- .plot_reliability_posterior(
           samples     = samps,
@@ -561,7 +571,7 @@ reliabilityMultidimensionalBayesian <- jaspNg::jasp_analysis(
           shade       = shade,
           prior_dens  = p_dens
         )
-        if (!is.null(spec)) psec$plot(paste0("post_", nm), cobj$label, spec)
+        if (!is.null(spec)) psec$plot(jaspNg::jasp_safe_slug_id("post", nm), cobj$label, spec)
       }
     })
   }

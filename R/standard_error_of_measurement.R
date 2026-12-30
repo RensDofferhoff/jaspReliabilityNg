@@ -15,7 +15,7 @@ StandardErrorOfMeasurementOptions <- jaspNg::jasp_options(
   lord2                          = jaspNg::opt_bool(default = FALSE),
   lord2_number_of_splits         = jaspNg::opt_any(default = "2"),
   sum_score_ci_table             = jaspNg::opt_bool(default = FALSE),
-  ci_level_table                 = jaspNg::opt_number(default = 0.95),
+  ci_level_table                 = jaspNg::opt_ci(default = 0.95),
   user_reliability               = jaspNg::opt_bool(default = FALSE),
   reliability_value              = jaspNg::opt_number(default = 0.5, min = 0.0, max = 1.0),
   minimum_group_size             = jaspNg::opt_int(default = 20L, min = 1L),
@@ -24,12 +24,13 @@ StandardErrorOfMeasurementOptions <- jaspNg::jasp_options(
   point_plots                    = jaspNg::opt_bool(default = FALSE),
   combined_point_plot            = jaspNg::opt_bool(default = FALSE),
   sum_score_ci_plots             = jaspNg::opt_bool(default = FALSE),
-  ci_level_plots                 = jaspNg::opt_number(default = 0.95),
+  ci_level_plots                 = jaspNg::opt_ci(default = 0.95),
   sum_score_ci_plots_cutoff      = jaspNg::opt_bool(default = FALSE),
   sum_score_ci_plots_cutoff_value = jaspNg::opt_number(default = 0.0)
 )
 
 .sem_parse_splits <- function(val) {
+  val <- jaspNg::jasp_unwrap_scalar(val)
   if (is.null(val)) return(NA_integer_)
   s <- trimws(as.character(val)[1L])
   if (!nzchar(s)) return(NA_integer_)
@@ -475,7 +476,7 @@ standardErrorOfMeasurement <- jaspNg::jasp_analysis(
       fns <- c(fns, "A conditional SEM of zero means that no variation was observed within that score group, which typically happens at the lowest and highest possible sum score; it does not indicate perfect measurement precision.")
     }
     rows <- lapply(seq_along(prep$scores), function(i) {
-      r <- list(score = as.character(prep$scores[i]), counts = as.integer(prep$counts[i]))
+      r <- list(score = jaspNg::jasp_format_level(prep$scores[i]), counts = as.integer(prep$counts[i]))
       for (mkey in names(methods)) {
         b <- get_binned(methods[[mkey]])
         r[[mkey]] <- .num_or_null(b[i, 2L])
@@ -487,13 +488,13 @@ standardErrorOfMeasurement <- jaspNg::jasp_analysis(
       title     = "Standard Error of Measurement",
       columns   = cols,
       rows      = rows,
-      footnotes = .make_fn(fns, prefix = "sem_fn")
+      footnotes = fns
     )
   }
 
   # 2. Sum Score CI Table
-  ci_tbl <- .norm_ci(opts$ci_level_table, 0.95)
-  ci_plt <- .norm_ci(opts$ci_level_plots, 0.95)
+  ci_tbl <- opts$ci_level_table
+  ci_plt <- opts$ci_level_plots
   ci_tbl_pct <- .fmt_ci_pct(ci_tbl)
 
   ci_by_method <- list()
@@ -518,7 +519,7 @@ standardErrorOfMeasurement <- jaspNg::jasp_analysis(
       fns <- c(fns, "No confidence interval is reported where the conditional SEM equals zero.")
     }
     rows <- lapply(seq_along(prep$scores), function(i) {
-      r <- list(score = as.character(prep$scores[i]))
+      r <- list(score = jaspNg::jasp_format_level(prep$scores[i]))
       for (mkey in names(methods)) {
         cm <- ci_by_method[[mkey]]
         r[[paste0("lower_", mkey)]] <- .num_or_null(cm[i, 1L])
@@ -531,7 +532,7 @@ standardErrorOfMeasurement <- jaspNg::jasp_analysis(
       title     = "Sum Score CI Table",
       columns   = cols,
       rows      = rows,
-      footnotes = .make_fn(fns, prefix = "sem_ci_fn")
+      footnotes = fns
     )
   }
 
@@ -546,18 +547,19 @@ standardErrorOfMeasurement <- jaspNg::jasp_analysis(
     .add_section(report, "sem_point_plots", "Point Plots", function(sec_pts) {
       for (mkey in names(methods)) {
         m <- methods[[mkey]]
+        pid <- jaspNg::jasp_safe_slug_id("sem_pt", mkey)
         if (isTRUE(m$uses_min_grp) && prep$n_obs < opts$minimum_group_size) {
-          sec_pts$text(paste0("sem_pt_", mkey), content = fail_msg(m), title = m$name)
+          sec_pts$text(pid, content = fail_msg(m), title = m$name)
           next
         }
         if (isTRUE(m$is_irt)) {
           ub <- m$out$unbinned
           if (nrow(ub) > 0L) {
-            sec_pts$plot(paste0("sem_pt_", mkey), m$name, .plot_sem_single(ub[, 1L], ub[, 2L], is_irt = TRUE))
+            sec_pts$plot(pid, m$name, .plot_sem_single(ub[, 1L], ub[, 2L], is_irt = TRUE))
           }
         } else {
           b <- m$out
-          sec_pts$plot(paste0("sem_pt_", mkey), m$name, .plot_sem_single(b[, 1L], b[, 2L], is_irt = FALSE))
+          sec_pts$plot(pid, m$name, .plot_sem_single(b[, 1L], b[, 2L], is_irt = FALSE))
         }
       }
     })
@@ -595,20 +597,21 @@ standardErrorOfMeasurement <- jaspNg::jasp_analysis(
     .add_section(report, "sem_ci_plots", "Sum Score CI Plots", function(sec_ci) {
       for (mkey in names(methods)) {
         m <- methods[[mkey]]
+        pid <- jaspNg::jasp_safe_slug_id("sem_ci", mkey)
         if (isTRUE(m$uses_min_grp) && prep$n_obs < opts$minimum_group_size) {
-          sec_ci$text(paste0("sem_ci_", mkey), content = fail_msg(m), title = m$name)
+          sec_ci$text(pid, content = fail_msg(m), title = m$name)
           next
         }
         if (isTRUE(m$is_irt)) {
           ub <- m$out$unbinned
           if (nrow(ub) > 0L) {
             cis_ub <- .sem_compute_cis(ub, ub[, 1L], ci_tbl, ci_plt)
-            sec_ci$plot(paste0("sem_ci_", mkey), m$name,
+            sec_ci$plot(pid, m$name,
                         .plot_sem_ci(ub[, 1L], cis_ub[, 3L], cis_ub[, 4L], is_irt = TRUE, cutoff = cutoff))
           }
         } else {
           cm <- ci_by_method[[mkey]]
-          sec_ci$plot(paste0("sem_ci_", mkey), m$name,
+          sec_ci$plot(pid, m$name,
                       .plot_sem_ci(prep$scores, cm[, 3L], cm[, 4L], is_irt = FALSE, cutoff = cutoff))
         }
       }

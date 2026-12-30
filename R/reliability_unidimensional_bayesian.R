@@ -2,7 +2,7 @@
 
 ReliabilityUnidimensionalBayesianOptions <- jaspNg::jasp_options(
   variables                        = jaspNg::opt_vars(default = character(0)),
-  scale_ci_level                   = jaspNg::opt_number(default = 0.95),
+  scale_ci_level                   = jaspNg::opt_ci(default = 0.95),
   scale_omega                      = jaspNg::opt_bool(default = TRUE),
   scale_alpha                      = jaspNg::opt_bool(default = FALSE),
   scale_lambda2                    = jaspNg::opt_bool(default = FALSE),
@@ -12,7 +12,7 @@ ReliabilityUnidimensionalBayesianOptions <- jaspNg::jasp_options(
   scale_var                        = jaspNg::opt_bool(default = FALSE),
   scale_sd                         = jaspNg::opt_bool(default = FALSE),
   mean_sd_scores_method            = jaspNg::opt_enum(c("sumScores", "meanScores"), default = "sumScores"),
-  item_ci_level                    = jaspNg::opt_number(default = 0.95),
+  item_ci_level                    = jaspNg::opt_ci(default = 0.95),
   item_deleted_omega               = jaspNg::opt_bool(default = FALSE),
   item_deleted_alpha               = jaspNg::opt_bool(default = FALSE),
   item_deleted_lambda2             = jaspNg::opt_bool(default = FALSE),
@@ -50,7 +50,7 @@ ReliabilityUnidimensionalBayesianOptions <- jaspNg::jasp_options(
   na_action                        = jaspNg::opt_enum(c("imputation", "listwise"), default = "imputation"),
   omega_posterior_predictive_check = jaspNg::opt_bool(default = FALSE),
   omega_fit_measures               = jaspNg::opt_bool(default = FALSE),
-  omega_fit_measures_ci_level      = jaspNg::opt_number(default = 0.90),
+  omega_fit_measures_ci_level      = jaspNg::opt_ci(default = 0.90),
   omega_fit_measures_cutoff_rmsea  = jaspNg::opt_number(default = 0.08, min = 0.0, max = 1.0),
   omega_fit_measures_cutoff_cfi_tli = jaspNg::opt_number(default = 0.90, min = 0.0, max = 1.0),
   standardized_loadings            = jaspNg::opt_bool(default = FALSE),
@@ -316,8 +316,8 @@ reliabilityUnidimensionalBayesian <- jaspNg::jasp_analysis(
 ) %jasp% function(data, opts) {
   report <- jaspNg::jasp_report()
   vars <- opts$variables
-  ci_scale <- .norm_ci(opts$scale_ci_level, 0.95)
-  ci_item  <- .norm_ci(opts$item_ci_level, 0.95)
+  ci_scale <- opts$scale_ci_level
+  ci_item  <- opts$item_ci_level
   ci_scale_pct <- .fmt_ci_pct(ci_scale)
   ci_item_pct  <- .fmt_ci_pct(ci_item)
   pt_method <- opts$point_estimate
@@ -387,7 +387,7 @@ reliabilityUnidimensionalBayesian <- jaspNg::jasp_analysis(
   if (length(vars) < 2L || (!any(scale_flags) && !any(item_flags))) {
     fn <- if (length(vars) < 2L) "Please enter at least 2 variables to do an analysis." else NULL
     report$table(id = "scale_table", title = "Bayesian Scale Reliability Statistics",
-                 columns = scale_cols, rows = list(), footnotes = .make_fn(fn, prefix = "rub_fn"))
+                 columns = scale_cols, rows = list(), footnotes = fn)
     return(report)
   }
 
@@ -516,7 +516,7 @@ reliabilityUnidimensionalBayesian <- jaspNg::jasp_analysis(
     title     = "Bayesian Scale Reliability Statistics",
     columns   = scale_cols,
     rows      = scale_rows,
-    footnotes = .make_fn(scale_fns, prefix = "rub_scale")
+    footnotes = scale_fns
   )
 
   # ── Individual Item Statistics ──
@@ -680,7 +680,7 @@ reliabilityUnidimensionalBayesian <- jaspNg::jasp_analysis(
       title     = "Bayesian Individual Item Reliability Statistics",
       columns   = item_cols,
       rows      = item_rows,
-      footnotes = .make_fn(item_fns, prefix = "rub_item")
+      footnotes = item_fns
     )
   }
 
@@ -725,7 +725,7 @@ reliabilityUnidimensionalBayesian <- jaspNg::jasp_analysis(
         jaspNg::jasp_col("posterior", "Posterior",   "number", overtitle = "Probability")
       ),
       rows      = prob_rows,
-      footnotes = .make_fn(reordered_fn, prefix = "rub_prob")
+      footnotes = reordered_fn
     )
   }
 
@@ -751,10 +751,10 @@ reliabilityUnidimensionalBayesian <- jaspNg::jasp_analysis(
         columns = fit_cols,
         rows = list(list(estimate = "At posterior mean parameters", lr = NULL,
                          srmr = .num_or_null(ofm$srmr), rmsea = NULL, cfi = NULL, tli = NULL)),
-        footnotes = .make_fn("B-LR, B-RMSEA, B-CFI, and B-TLI are unavailable with Bayesian imputation. B-SRMR compares the fitted model to the pairwise covariance matrix.", prefix = "rub_fit")
+        footnotes = "B-LR, B-RMSEA, B-CFI, and B-TLI are unavailable with Bayesian imputation. B-SRMR compares the fitted model to the pairwise covariance matrix."
       )
     } else {
-      ci_fit <- .norm_ci(opts$omega_fit_measures_ci_level, 0.90)
+      ci_fit <- opts$omega_fit_measures_ci_level
       cred_lbl <- sprintf("%s%% CI", .fmt_ci_pct(ci_fit))
       rmsea_hpd <- .hpd_coda(ofm$rmsea, prob = ci_fit)
       cfi_hpd   <- .hpd_coda(ofm$cfi, prob = ci_fit)
@@ -782,7 +782,7 @@ reliabilityUnidimensionalBayesian <- jaspNg::jasp_analysis(
         title     = "Fit Measures for the Single-Factor Model",
         columns   = fit_cols,
         rows      = fit_rows,
-        footnotes = .make_fn(fit_fns, prefix = "rub_fit")
+        footnotes = fit_fns
       )
     }
   }
@@ -813,7 +813,7 @@ reliabilityUnidimensionalBayesian <- jaspNg::jasp_analysis(
         prior_dens <- NULL
         if (isTRUE(opts$posterior_plot_prior_displayed)) {
           ps <- get_prior_samps(nm)
-          prior_dens <- stats::density(ps, from = 0, to = 1, n = 512L)
+          prior_dens <- .kde_on_range(ps, from = 0, to = 1, n_grid = 512L)
         }
         spec <- .plot_reliability_posterior(
           samples     = samps,
@@ -825,7 +825,7 @@ reliabilityUnidimensionalBayesian <- jaspNg::jasp_analysis(
           prior_dens  = prior_dens
         )
         if (!is.null(spec)) {
-          psec$plot(paste0("post_", tolower(sub("^scale", "", nm))), unname(scale_labels[nm]), spec)
+          psec$plot(jaspNg::jasp_safe_slug_id("post", tolower(sub("^scale", "", nm))), unname(scale_labels[nm]), spec)
         }
       }
     })
@@ -837,7 +837,7 @@ reliabilityUnidimensionalBayesian <- jaspNg::jasp_analysis(
     .add_section(report, "if_item_plots", "If Item Dropped Posterior Plots", function(isec) {
       for (nm in item_plot_names) {
         base_nm <- sub("^itemDeleted", "scale", nm)
-        pid <- paste0("if_item_", tolower(sub("^itemDeleted", "", nm)))
+        pid <- jaspNg::jasp_safe_slug_id("if_item", tolower(sub("^itemDeleted", "", nm)))
         ttl <- unname(scale_labels[base_nm])
         if (k < 3L) {
           isec$text(paste0(pid, "_err"), content = "Please enter at least 3 variables for the if item dropped plot", title = ttl)
@@ -891,7 +891,7 @@ reliabilityUnidimensionalBayesian <- jaspNg::jasp_analysis(
     .add_section(report, "trace_plots", "Convergence Traceplot", function(tsec) {
       for (nm in plot_coef_names) {
         ch <- scale_chains[[nm]]
-        pid <- paste0("trace_", tolower(sub("^scale", "", nm)))
+        pid <- jaspNg::jasp_safe_slug_id("trace", tolower(sub("^scale", "", nm)))
         spec <- jaspGraphsNg::jg_trace_plot(
           chains          = t(ch),
           parameter_label = unname(plot_labels[nm]),

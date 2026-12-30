@@ -887,3 +887,68 @@ testthat::test_that("Layer 3: All 9 analyses pass D11 _end encoded columns, QML 
   jaspNg::expect_no_leaked_tokens(r_rab$document, check_ids = TRUE)
   testthat::expect_true(grepl("Rater 1 \\(0/1\\)", r_rab$table("cohens_kappa")$rows[[1L]]$ratings))
 })
+
+testthat::test_that("Layer 4: Consolidated opt_ci, opt_pairs, opt_list(item_schema), jasp_qml_types, and jg_fft_kde KLD paths", {
+  bundle <- .load_oracle()
+  dbg <- .load_debug_df()
+  sc_df <- .df_from_oracle(bundle$datasets$scale_df)
+  rat_num <- .df_from_oracle(bundle$datasets$raters_df)[, 1:2]
+  rat_ord <- as.data.frame(lapply(rat_num, function(x) ordered(x, levels = 1:4)))
+
+  # 1. Bland-Altman: percentage string ciLevel + incomplete pair retained by opt_pairs(drop_empty = FALSE)
+  r_ba <- jaspNg::jasp_test_run(
+    blandAltman,
+    data = dbg,
+    options = list(
+      pairs = list(list("contcor1", "contcor2"), list("contcor1", "")),
+      ci = TRUE, ciLevel = "90%", blandAltmanTable = TRUE
+    )
+  )
+  testthat::expect_true("ba_table_1" %in% r_ba$node_ids)
+  testthat::expect_true("ba_table_2" %in% r_ba$node_ids)
+  testthat::expect_equal(length(r_ba$table("ba_table_2")$rows), 0L)
+  testthat::expect_true(grepl("another variable", r_ba$table("ba_table_2")$footnotes[[1L]]$text, fixed = TRUE))
+
+  # 2. Rater Agreement: dotted variables.types honored via jasp_qml_types()
+  r_ra_scale <- jaspNg::jasp_test_run(
+    raterAgreement,
+    data = rat_ord,
+    options = list(
+      variables = names(rat_ord),
+      `variables.types` = c("scale", "scale"),
+      cohensKappa = TRUE, ci = FALSE
+    )
+  )
+  testthat::expect_true(grepl("nominal or ordinal", r_ra_scale$table("cohens_kappa")$footnotes[[1L]]$text, fixed = TRUE))
+
+  # 3. Unidimensional Bayesian: KLD ordering exercises jg_fft_kde(4096) in .get_approx_density
+  sub4 <- sc_df[, 1:4]
+  r_kld <- jaspNg::jasp_test_run(
+    reliabilityUnidimensionalBayesian,
+    data = sub4,
+    options = list(
+      variables = names(sub4), scaleOmega = FALSE, scaleAlpha = TRUE,
+      itemDeletedAlpha = TRUE, itemDeletedPlot = TRUE,
+      itemDeletedPlotOrdered = TRUE, itemDeletedPlotOrderedType = "kullbackLeibler",
+      scaleCiLevel = "90%", itemCiLevel = 90,
+      samples = 200L, burnin = 40L, thinning = 1L, chains = 2L, setSeed = TRUE, seed = 42L
+    )
+  )
+  testthat::expect_true("if_item_alpha" %in% r_kld$node_ids)
+
+  # 4. Multidimensional Bayesian: itemDroppedOmegaT exercises opt_list(item_schema) reduced-factors refit
+  facs <- list(
+    list(indicators = c("i1", "i2", "i3"), name = "Factor1", title = "Factor 1"),
+    list(indicators = c("i4", "i5", "i6"), name = "Factor2", title = "Factor 2")
+  )
+  r_rmb_drop <- jaspNg::jasp_test_run(
+    reliabilityMultidimensionalBayesian,
+    data = sc_df[, 1:6],
+    options = list(
+      factors = facs, modelType = "correlated", ciLevel = "90%",
+      itemDroppedOmegaT = TRUE,
+      samples = 150L, burnin = 30L, thinning = 1L, chains = 2L, setSeed = TRUE, seed = 42L
+    )
+  )
+  testthat::expect_equal(length(r_rmb_drop$table("item_table")$rows), 6L)
+})

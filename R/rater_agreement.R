@@ -3,7 +3,6 @@
 
 RaterAgreementOptions <- jaspNg::jasp_options(
   variables                  = jaspNg::opt_vars(default = character(0)),
-  variables_types            = jaspNg::opt_any(default = NULL, alias = "variables.types"),
   data_structure             = jaspNg::opt_enum(c("ratersInColumns", "ratersInRows"), default = "ratersInColumns"),
   raters_in_columns          = jaspNg::opt_bool(default = TRUE),
   raters_in_rows             = jaspNg::opt_bool(default = FALSE),
@@ -16,7 +15,7 @@ RaterAgreementOptions <- jaspNg::jasp_options(
   kendall_w                  = jaspNg::opt_bool(default = FALSE),
   correct_for_ties           = jaspNg::opt_bool(default = TRUE),
   ci                         = jaspNg::opt_bool(default = TRUE),
-  ci_level                   = jaspNg::opt_number(default = 0.95),
+  ci_level                   = jaspNg::opt_ci(default = 0.95),
   bootstrap_samples          = jaspNg::opt_int(default = 1000L, min = 100L),
   set_seed                   = jaspNg::opt_bool(default = FALSE),
   seed                       = jaspNg::opt_int(default = 1L)
@@ -336,13 +335,13 @@ raterAgreement <- jaspNg::jasp_analysis(
         jaspNg::jasp_col("CIU",         "Upper",       "number")
       ),
       rows      = list(),
-      footnotes = if (ready) .make_fn("Check one of the coefficients to start the analysis.", prefix = "ra_ph") else NULL
+      footnotes = if (ready) "Check one of the coefficients to start the analysis." else NULL
     )
     return(report)
   }
 
   ci_on <- isTRUE(opts$ci)
-  ci_level <- .norm_ci(opts$ci_level, 0.95)
+  ci_level <- opts$ci_level
   ci_pct <- .fmt_ci_pct(ci_level)
   ci_over <- sprintf("%s%% CI", ci_pct)
   data_structure <- .ra_resolve_structure(opts)
@@ -352,7 +351,7 @@ raterAgreement <- jaspNg::jasp_analysis(
 
   view <- if (ready) data$select(vars) else NULL
   df_peek <- if (ready) view$to_data_frame()[, vars, drop = FALSE] else NULL
-  var_types <- if (ready) .infer_var_types(vars, df_peek, opts$variables_types) else character(0)
+  var_types <- if (ready) .infer_var_types(vars, df_peek, jaspNg::jasp_qml_types(opts, "variables")) else character(0)
   disp_names <- if (ready) .disp_names(data, vars) else character(0)
 
   # 1. Cohen's kappa
@@ -368,7 +367,7 @@ raterAgreement <- jaspNg::jasp_analysis(
       ck <- .step_ra_cohens_kappa(view, vars, var_types, data_structure, weighted, opts$weight_type, ci_level, disp_names)
       if (!isTRUE(ck$ok)) {
         report$table(id = "cohens_kappa", title = "Cohen's kappa", columns = cols, rows = list(),
-                     footnotes = .make_fn(ck$error, prefix = "ck_err"))
+                     footnotes = ck$error)
       } else {
         if (isTRUE(ck$any_missing)) {
           cols[[length(cols) + 1L]] <- jaspNg::jasp_col("n", "n", "int")
@@ -411,7 +410,7 @@ raterAgreement <- jaspNg::jasp_analysis(
         }
         fns <- c(fns, fn_main)
         report$table(id = "cohens_kappa", title = "Cohen's kappa", columns = cols, rows = rows,
-                     footnotes = .make_fn(fns, prefix = "ck_fn"))
+                     footnotes = fns)
       }
     }
   }
@@ -428,7 +427,7 @@ raterAgreement <- jaspNg::jasp_analysis(
       fk <- .step_ra_fleiss_kappa(view, vars, var_types, data_structure)
       if (!isTRUE(fk$ok)) {
         report$table(id = "fleiss_kappa", title = "Fleiss' kappa", columns = cols, rows = list(),
-                     footnotes = .make_fn(fk$error, prefix = "fk_err"))
+                     footnotes = fk$error)
       } else {
         if (ci_on) {
           cols[[length(cols) + 1L]] <- jaspNg::jasp_col("SE",  "SE",    "number")
@@ -451,7 +450,7 @@ raterAgreement <- jaspNg::jasp_analysis(
         if (isTRUE(fk$any_missing)) fn_main <- paste(fn_main, "Based on listwise complete cases.")
         if (ci_on) fn_main <- paste(fn_main, "Confidence intervals are asymptotic.")
         report$table(id = "fleiss_kappa", title = "Fleiss' kappa", columns = cols, rows = rows,
-                     footnotes = .make_fn(fn_main, prefix = "fk_fn"))
+                     footnotes = fn_main)
       }
     }
   }
@@ -469,7 +468,7 @@ raterAgreement <- jaspNg::jasp_analysis(
       ka <- .step_ra_kripp_est(view, vars, data_structure, method)
       if (!isTRUE(ka$ok)) {
         report$table(id = "krippendorffs_alpha", title = "Krippendorff's alpha", columns = cols, rows = list(),
-                     footnotes = .make_fn(ka$error, prefix = "ka_err"))
+                     footnotes = ka$error)
       } else {
         m_lbl <- paste0(toupper(substr(method, 1L, 1L)), substring(method, 2L))
         row <- list(method = m_lbl, kAlpha = .num_or_null(ka$alpha))
@@ -502,7 +501,7 @@ raterAgreement <- jaspNg::jasp_analysis(
           }
         }
         report$table(id = "krippendorffs_alpha", title = "Krippendorff's alpha", columns = cols, rows = list(row),
-                     footnotes = .make_fn(fn_main, prefix = "ka_fn"))
+                     footnotes = fn_main)
       }
     }
   }
@@ -525,7 +524,7 @@ raterAgreement <- jaspNg::jasp_analysis(
       kw <- .step_ra_kendall_est(view, vars, var_types, data_structure, isTRUE(opts$correct_for_ties))
       if (!isTRUE(kw$ok)) {
         report$table(id = "kendall_w", title = "Kendall's W", columns = cols, rows = list(),
-                     footnotes = .make_fn(kw$error, prefix = "kw_err"))
+                     footnotes = kw$error)
       } else {
         row <- list(
           W     = .num_or_null(kw$W),
@@ -573,7 +572,7 @@ raterAgreement <- jaspNg::jasp_analysis(
           fns <- c(fns, "Ties are present in the ratings, so the uncorrected coefficient may be inaccurate. Consider enabling the tie correction.")
         }
         report$table(id = "kendall_w", title = "Kendall's W", columns = cols, rows = list(row),
-                     footnotes = .make_fn(fns, prefix = "kw_fn"))
+                     footnotes = fns)
       }
     }
   }

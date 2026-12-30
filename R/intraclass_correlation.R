@@ -5,7 +5,7 @@ IntraclassCorrelationOptions <- jaspNg::jasp_options(
   icc_type        = jaspNg::opt_enum(c("icc1", "icc2", "icc3"), default = "icc1"),
   averaged_rating = jaspNg::opt_bool(default = FALSE),
   ci              = jaspNg::opt_bool(default = TRUE),
-  ci_level        = jaspNg::opt_number(default = 0.95)
+  ci_level        = jaspNg::opt_ci(default = 0.95)
 )
 
 .step_icc_oneway <- jaspNg::jasp_step(cache = "auto") %jasp% function(view, vars) {
@@ -94,7 +94,7 @@ intraclassCorrelation <- jaspNg::jasp_analysis(
   report <- jaspNg::jasp_report()
   vars <- opts$variables
   ci_on <- isTRUE(opts$ci)
-  ci_level <- .norm_ci(opts$ci_level, 0.95)
+  ci_level <- opts$ci_level
   ci_pct <- .fmt_ci_pct(ci_level)
 
   cols <- list(
@@ -112,7 +112,7 @@ intraclassCorrelation <- jaspNg::jasp_analysis(
       title     = "Intraclass Correlation",
       columns   = cols,
       rows      = list(),
-      footnotes = .make_fn("Please select at least 2 columns", prefix = "icc_fn")
+      footnotes = "Please select at least 2 columns"
     )
     return(report)
   }
@@ -190,7 +190,7 @@ intraclassCorrelation <- jaspNg::jasp_analysis(
     title     = "Intraclass Correlation",
     columns   = cols,
     rows      = list(row),
-    footnotes = .make_fn(fns, prefix = "icc_fn")
+    footnotes = fns
   )
   report
 }

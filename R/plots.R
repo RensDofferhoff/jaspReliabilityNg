@@ -354,11 +354,13 @@
     return(NULL)
   }
 
-  d <- if (isTRUE(fixed_range)) {
-    stats::density(samp, from = 0, to = 1, n = 512L)
-  } else {
-    stats::density(samp, n = 512L)
-  }
+  d <- .kde_on_range(
+    samp,
+    from   = if (isTRUE(fixed_range)) 0 else NULL,
+    to     = if (isTRUE(fixed_range)) 1 else NULL,
+    n_grid = 512L
+  )
+  if (is.null(d)) return(NULL)
   dat_post <- data.frame(x = as.numeric(d$x), y = as.numeric(d$y))
 
   ymax_raw <- max(dat_post$y, na.rm = TRUE)
@@ -517,8 +519,9 @@
   add_item <- function(vals, nm, kind) {
     v <- as.numeric(vals)
     v <- v[is.finite(v)]
-    if (length(v) < 2L || stats::sd(v) == 0) return(NULL)
-    d <- stats::density(v, n = 160L, from = x_dom[1L], to = x_dom[2L])
+    if (length(v) < 2L || all(v == v[1L])) return(NULL)
+    d <- .kde_on_range(v, from = x_dom[1L], to = x_dom[2L], n_grid = 160L)
+    if (is.null(d)) return(NULL)
     ym <- max(d$y, na.rm = TRUE)
     yn <- if (is.finite(ym) && ym > 0) d$y / ym else d$y
     qs <- as.numeric(stats::quantile(v, probs = c(lo_p, 0.5, hi_p), na.rm = TRUE))
@@ -652,9 +655,9 @@
   name <- jaspNg::jasp_decode(as.character(name)[1L])
   kappa <- as.numeric(kappa_draws)
   kappa <- kappa[is.finite(kappa)]
-  if (length(kappa) < 2L || stats::sd(kappa) == 0) return(NULL)
+  if (length(kappa) < 2L || all(kappa == kappa[1L])) return(NULL)
 
-  dens <- stats::density(kappa)
+  dens <- jaspGraphsNg::jg_fft_kde(kappa, n_grid = 512L)
   if (min(dens$x) < -1 || max(dens$x) > 1) {
     x <- seq(max(-1, min(dens$x)), min(1, max(dens$x)), length.out = length(dens$x))
     kern <- stats::approxfun(dens$x, dens$y, yleft = 0, yright = 0, ties = mean)

@@ -2,14 +2,13 @@
 
 RaterAgreementBayesianOptions <- jaspNg::jasp_options(
   variables                     = jaspNg::opt_vars(default = character(0)),
-  variables_types               = jaspNg::opt_any(default = NULL, alias = "variables.types"),
   data_structure                = jaspNg::opt_enum(c("ratersInColumns", "ratersInRows"), default = "ratersInColumns"),
   cohens_kappa                  = jaspNg::opt_bool(default = FALSE),
   cohens_kappa_type             = jaspNg::opt_enum(c("unweighted", "weighted"), default = "unweighted"),
   weight_type                   = jaspNg::opt_enum(c("quadratic", "linear"), default = "quadratic"),
   fleiss_kappa                  = jaspNg::opt_bool(default = FALSE),
   ci                            = jaspNg::opt_bool(default = TRUE),
-  ci_level                      = jaspNg::opt_number(default = 0.95),
+  ci_level                      = jaspNg::opt_ci(default = 0.95),
   observed_and_chance_agreement = jaspNg::opt_bool(default = FALSE),
   posterior_plot                = jaspNg::opt_bool(default = FALSE),
   dirichlet_prior_concentration = jaspNg::opt_number(default = 0.001, min = 0.0, max = 100.0),
@@ -235,13 +234,13 @@ raterAgreementBayesian <- jaspNg::jasp_analysis(
         jaspNg::jasp_col("upper",   "Upper",          "number")
       ),
       rows      = list(),
-      footnotes = if (ready) .make_fn("Check one of the coefficients to start the analysis.", prefix = "rab_ph") else NULL
+      footnotes = if (ready) "Check one of the coefficients to start the analysis." else NULL
     )
     return(report)
   }
 
   ci_on <- isTRUE(opts$ci)
-  ci_level <- .norm_ci(opts$ci_level, 0.95)
+  ci_level <- opts$ci_level
   ci_pct <- .fmt_ci_pct(ci_level)
   ci_over <- sprintf("%s%% Credible Interval", ci_pct)
   show_obs <- isTRUE(opts$observed_and_chance_agreement)
@@ -254,7 +253,7 @@ raterAgreementBayesian <- jaspNg::jasp_analysis(
   if (ready) {
     view <- data$select(vars)
     source_df <- view$to_data_frame()[, vars, drop = FALSE]
-    var_types <- .infer_var_types(vars, source_df, opts$variables_types)
+    var_types <- .infer_var_types(vars, source_df, jaspNg::jasp_qml_types(opts, "variables"))
     dataset <- .rater_handle_data(source_df, opts$data_structure, alpha_ordinal = FALSE)
     col_labels <- if (identical(opts$data_structure, "ratersInColumns")) {
       .disp_names(data, vars)
@@ -294,7 +293,7 @@ raterAgreementBayesian <- jaspNg::jasp_analysis(
         title     = cname,
         columns   = list(jaspNg::jasp_col("ratings", "Ratings", "string")),
         rows      = list(),
-        footnotes = .make_fn(fit$error, prefix = tid)
+        footnotes = fit$error
       )
       next
     }
@@ -307,7 +306,7 @@ raterAgreementBayesian <- jaspNg::jasp_analysis(
         title     = cname,
         columns   = list(jaspNg::jasp_col("ratings", "Ratings", "string")),
         rows      = list(),
-        footnotes = .make_fn(sprintf("%s could not be computed for any rater pair: %s.", cname, paste(errs, collapse = "; ")), prefix = tid)
+        footnotes = sprintf("%s could not be computed for any rater pair: %s.", cname, paste(errs, collapse = "; "))
       )
       next
     }
@@ -377,7 +376,7 @@ raterAgreementBayesian <- jaspNg::jasp_analysis(
       title     = cname,
       columns   = cols,
       rows      = rows,
-      footnotes = .make_fn(fns, prefix = tid)
+      footnotes = fns
     )
 
     if (show_plt) {
@@ -385,7 +384,7 @@ raterAgreementBayesian <- jaspNg::jasp_analysis(
         for (j in seq_along(fit$pairs)) {
           p <- fit$pairs[[j]]
           if (!is.null(p$failed_for)) next
-          pid <- jaspNg::jasp_slug_id(paste0(tid, "_pair_", j))
+          pid <- jaspNg::jasp_safe_slug_id(paste0(tid, "_pair"), idx = j)
           spec <- .plot_rater_bayesian_posterior(p$kappa, ci = ci_on, ci_level = ci_level, name = cname)
           if (is.null(spec)) {
             psec$text(paste0(pid, "_err"), content = "The posterior samples do not vary, so their density cannot be plotted.", title = p$label)

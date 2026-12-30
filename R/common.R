@@ -4,44 +4,32 @@
 
 .min_complete_rows <- 3L
 
-.norm_ci <- function(v, default = 0.95) {
-  v <- suppressWarnings(as.numeric(v)[1L])
-  if (is.finite(v) && v > 1.0 && v <= 100.0) {
-    v / 100.0
-  } else if (is.finite(v) && v > 0.0 && v < 1.0) {
-    v
-  } else {
-    default
-  }
-}
-
 .fmt_ci_pct <- function(ci) {
-  format(100.0 * .norm_ci(ci), digits = 3L, drop0trailing = TRUE)
+  format(100.0 * as.numeric(ci)[1L], digits = 3L, drop0trailing = TRUE)
 }
 
 .disp_name <- function(data, col) {
   if (is.null(col) || !nzchar(as.character(col)[1L])) return("")
   col <- as.character(col)[1L]
-  out <- tryCatch(data$display_name(col), error = function(e) col)
-  if (startsWith(out, "jasp_enc_hex_")) {
-    dec <- tryCatch(jaspNg::decode_jasp_token(out), error = function(e) NULL)
-    if (!is.null(dec) && nzchar(dec)) return(dec)
-  }
-  out
+  jaspNg::jasp_decode(tryCatch(data$display_name(col), error = function(e) col))
 }
 
 .disp_names <- function(data, cols) {
   vapply(as.character(cols), function(c) .disp_name(data, c), character(1L), USE.NAMES = FALSE)
 }
 
-.make_fn <- function(texts, prefix = "fn") {
-  if (is.null(texts) || length(texts) == 0L) return(NULL)
-  texts <- as.character(unlist(texts, use.names = FALSE))
-  texts <- texts[!is.na(texts) & nzchar(trimws(texts))]
-  if (length(texts) == 0L) return(NULL)
-  lapply(seq_along(texts), function(i) {
-    jaspNg::jasp_footnote(jaspNg::jasp_slug_id(paste0(prefix, "_", i)), texts[i])
-  })
+.kde_on_range <- function(values, from = NULL, to = NULL, n_grid = 512L) {
+  v <- as.numeric(values)
+  v <- v[is.finite(v)]
+  if (length(v) < 2L || all(v == v[1L])) return(NULL)
+  n_eff <- max(2L, as.integer(n_grid))
+  kd <- jaspGraphsNg::jg_fft_kde(v, n_grid = max(256L, n_eff))
+  if (!is.null(from) && !is.null(to)) {
+    xg <- seq(as.numeric(from)[1L], as.numeric(to)[1L], length.out = n_eff)
+    yg <- stats::approx(kd$x, kd$y, xout = xg, yleft = 0.0, yright = 0.0)$y
+    return(list(x = xg, y = pmax(0.0, yg), bw = kd$bw))
+  }
+  kd
 }
 
 .add_section <- function(report, id, title, builder_fn) {
@@ -71,69 +59,8 @@
   as.integer(round(v))
 }
 
-.unwrap_val <- function(x) {
-  if (is.list(x) && !is.null(names(x)) && "value" %in% names(x)) x$value else x
-}
-
-.unwrap_var_vec <- function(x) {
-  v <- .unwrap_val(x)
-  if (is.null(v)) return(character(0))
-  if (is.list(v)) {
-    vals <- unlist(lapply(v, function(el) {
-      u <- .unwrap_val(el)
-      if (is.null(u)) character(0) else as.character(u)
-    }), use.names = FALSE)
-  } else {
-    vals <- as.character(v)
-  }
-  vals[!is.na(vals) & nzchar(vals)]
-}
-
-.parse_pairs <- function(raw_pairs) {
-  raw_pairs <- .unwrap_val(raw_pairs)
-  if (is.null(raw_pairs) || length(raw_pairs) == 0L) return(list())
-  if (is.character(raw_pairs) && length(raw_pairs) == 2L) {
-    return(list(as.character(raw_pairs)))
-  }
-  out <- list()
-  for (el in raw_pairs) {
-    el <- .unwrap_val(el)
-    if (is.null(el) || length(el) == 0L) next
-    if (is.list(el)) {
-      v1 <- if (length(el) >= 1L) as.character(.unwrap_val(el[[1L]]) %||% "")[1L] else ""
-      v2 <- if (length(el) >= 2L) as.character(.unwrap_val(el[[2L]]) %||% "")[1L] else ""
-      out[[length(out) + 1L]] <- c(if (is.na(v1)) "" else v1, if (is.na(v2)) "" else v2)
-    } else {
-      vv <- as.character(el)
-      v1 <- if (length(vv) >= 1L && !is.na(vv[1L])) vv[1L] else ""
-      v2 <- if (length(vv) >= 2L && !is.na(vv[2L])) vv[2L] else ""
-      out[[length(out) + 1L]] <- c(v1, v2)
-    }
-  }
-  out
-}
-
-.parse_factors <- function(raw_factors) {
-  raw_factors <- .unwrap_val(raw_factors)
-  if (is.null(raw_factors) || length(raw_factors) == 0L) return(list())
-  out <- list()
-  for (i in seq_along(raw_factors)) {
-    f <- raw_factors[[i]]
-    if (!is.list(f)) next
-    inds <- .unwrap_var_vec(f$indicators)
-    nm <- as.character(f$name %||% paste0("Factor", i))[1L]
-    ttl <- as.character(f$title %||% nm)[1L]
-    out[[length(out) + 1L]] <- list(
-      indicators = inds,
-      name       = nm,
-      title      = ttl
-    )
-  }
-  out
-}
-
 .infer_var_types <- function(vars, df, explicit_types = NULL) {
-  if (!is.null(explicit_types)) {
+  if (!is.null(explicit_types) && length(explicit_types) > 0L) {
     et <- as.character(unlist(explicit_types, use.names = FALSE))
     if (length(et) == length(vars) && all(et %in% c("scale", "ordinal", "nominal"))) {
       return(et)
@@ -794,7 +721,7 @@
 }
 
 .get_approx_density <- function(x) {
-  d <- stats::density(x, n = 2^12)
+  d <- jaspGraphsNg::jg_fft_kde(x, n_grid = 4096L)
   f <- stats::approxfun(d$x, d$y, yleft = 0, yright = 0)
   cc <- stats::integrate(f, 0, 1)$value
   function(z) f(z) / cc
@@ -1064,6 +991,15 @@
 }
 
 .multidim_factor_titles <- function(factors) {
-  keep <- vapply(factors, function(f) length(f$indicators) > 0L, logical(1L))
-  vapply(factors[keep], function(f) as.character(f$title %||% f$name)[1L], character(1L))
+  out <- character(0)
+  for (i in seq_along(factors)) {
+    f <- factors[[i]]
+    if (length(f$indicators) == 0L) next
+    nm <- as.character(f$name %||% "")[1L]
+    if (is.na(nm) || !nzchar(nm)) nm <- paste0("Factor", i)
+    ttl <- as.character(f$title %||% "")[1L]
+    if (is.na(ttl) || !nzchar(ttl)) ttl <- nm
+    out <- c(out, ttl)
+  }
+  out
 }
