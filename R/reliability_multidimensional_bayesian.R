@@ -57,27 +57,10 @@ ReliabilityMultidimensionalBayesianOptions <- jaspNg::jasp_options(
 
 .step_rmb_prep <- jaspNg::jasp_step(cache = "auto") %jasp% function(
     view, all_items, disp_names, rev_tokens, na_action, samples, burnin, thinning) {
-  df_raw <- view$to_data_frame()[, all_items, drop = FALSE]
-  num_df <- as.data.frame(lapply(df_raw, .coerce_to_numeric), stringsAsFactors = FALSE)
-  safe_names <- paste0("v", seq_along(all_items))
-  names(num_df) <- safe_names
-  tok_to_safe <- stats::setNames(safe_names, all_items)
-  safe_to_disp <- stats::setNames(disp_names, safe_names)
-
-  rev_safe <- unname(tok_to_safe[intersect(rev_tokens, all_items)])
-  if (length(rev_safe) > 0L) {
-    num_df <- .reverse_score_df(num_df, rev_safe, bounds = NULL, safe_to_display = safe_to_disp)
-  }
-
-  ana_df <- .rmb_analysis_data(num_df, na_action)
+  p <- .prep_safe_num_df(view, all_items, disp_names, rev_tokens)
+  ana_df <- .rmb_analysis_data(p$df, na_action)
   .check_reliability_data(ana_df, disp_names, bayes = TRUE, samples = samples, burnin = burnin, thinning = thinning)
-
-  list(
-    df_safe     = num_df,
-    ana_df      = ana_df,
-    safe_names  = safe_names,
-    tok_to_safe = tok_to_safe
-  )
+  list(df_safe = p$df, ana_df = ana_df, safe_names = p$safe_names, tok_to_safe = p$tok_to_safe)
 }
 
 .rmb_fit_bomegas <- function(mat, syntax, model_type, n_factors, samples, burnin, thinning, chains,
@@ -96,9 +79,8 @@ ReliabilityMultidimensionalBayesianOptions <- jaspNg::jasp_options(
 
   run_it <- function() {
     cb <- function() jaspNg::jasp_check_cancelled()
-    fit <- NULL
-    utils::capture.output(
-      fit <- try(Bayesrel::bomegas(
+    fit <- try(jaspNg::jasp_with_sandbox_guards(
+      Bayesrel::bomegas(
         data             = as.matrix(mat),
         model            = syntax,
         model.type       = model_type,
@@ -121,8 +103,10 @@ ReliabilityMultidimensionalBayesianOptions <- jaspNg::jasp_options(
         param.out        = FALSE,
         callback         = cb,
         disableMcmcCheck = TRUE
-      ), silent = TRUE)
-    )
+      ),
+      quiet = TRUE,
+      suppress_warnings = TRUE
+    ), silent = TRUE)
     if (inherits(fit, "try-error")) {
       return(list(ok = FALSE, error = as.character(conditionMessage(attr(fit, "condition")))))
     }
@@ -325,15 +309,14 @@ reliabilityMultidimensionalBayesian <- jaspNg::jasp_analysis(
 
   # 1. Scale Table
   make_coef_row <- function(lbl, chains) {
-    est <- .point_est_val(as.vector(chains), pt_method)
-    hpd <- .hpd_coda(as.vector(chains), prob = ci_level)
-    r <- list(coefficient = lbl, estimate = .num_or_null(est),
-              lower = .num_or_null(hpd[1L]), upper = .num_or_null(hpd[2L]))
-    if (isTRUE(opts$r_hat)) r$rHat <- .num_or_null(.rhat_chains(chains, autoburnin = FALSE))
+    sm <- .summarize_chains(chains, pt_method, ci_level, need_diag = isTRUE(opts$r_hat))
+    r <- list(coefficient = lbl, estimate = jaspNg::jasp_cell_num(sm$est),
+              lower = jaspNg::jasp_cell_num(sm$lower), upper = jaspNg::jasp_cell_num(sm$upper))
+    if (isTRUE(opts$r_hat)) r$rHat <- jaspNg::jasp_cell_num(sm$rhat)
     r
   }
   make_stat_row <- function(lbl, val) {
-    r <- list(coefficient = lbl, estimate = .num_or_null(val), lower = NULL, upper = NULL)
+    r <- list(coefficient = lbl, estimate = jaspNg::jasp_cell_num(val), lower = NULL, upper = NULL)
     if (isTRUE(opts$r_hat)) r$rHat <- NULL
     r
   }
@@ -352,8 +335,8 @@ reliabilityMultidimensionalBayesian <- jaspNg::jasp_analysis(
   pairwise <- !identical(opts$na_action, "listwise")
   cc <- stats::cor(prep$df_safe, use = if (pairwise) "pairwise.complete.obs" else "complete.obs")
   scale_rows[[length(scale_rows) + 1L]] <- make_stat_row("Average interitem correlation", mean(cc[lower.tri(cc)]))
-  scale_rows[[length(scale_rows) + 1L]] <- make_stat_row("Mean", .score_statistic(prep$ana_df, opts$mean_sd_scores_method, mean))
-  scale_rows[[length(scale_rows) + 1L]] <- make_stat_row("SD",   .score_statistic(prep$ana_df, opts$mean_sd_scores_method, stats::sd))
+  scale_rows[[length(scale_rows) + 1L]] <- make_stat_row("Mean", .score_statistic(prep$ana_df, opts$mean_sd_scores_method, jaspStatsNg::js_safe_mean))
+  scale_rows[[length(scale_rows) + 1L]] <- make_stat_row("SD",   .score_statistic(prep$ana_df, opts$mean_sd_scores_method, jaspStatsNg::js_safe_std))
   inc_note <- .incomplete_scores_footnote(prep$ana_df)
   if (nzchar(inc_note)) scale_fns <- c(scale_fns, inc_note)
 
@@ -408,7 +391,8 @@ reliabilityMultidimensionalBayesian <- jaspNg::jasp_analysis(
 
     summarize_ch <- function(ch) {
       if (is.null(ch)) return(c(NA_real_, NA_real_, NA_real_))
-      c(.point_est_val(ch, pt_method), .hpd_coda(ch, prob = ci_level))
+      sm <- jaspBayesNg::jb_summarize_posterior_draws(ch, ci_level = ci_level, interval = "hpd")
+      c(sm[[pt_method]], sm$lower, sm$upper)
     }
     omt_sum <- if (show_ot) vapply(omt_list, summarize_ch, numeric(3L)) else NULL
     omh_sum <- if (show_oh) vapply(omh_list, summarize_ch, numeric(3L)) else NULL
@@ -427,7 +411,7 @@ reliabilityMultidimensionalBayesian <- jaspNg::jasp_analysis(
     if (show_ir) {
       if (sum(stats::complete.cases(prep$ana_df)) >= .min_complete_rows) {
         for (i in seq_len(k)) {
-          ir_vec[i] <- as.numeric(stats::cor(prep$ana_df[, i], .rest_scores(prep$ana_df, i), use = "pairwise.complete.obs"))
+          ir_vec[i] <- jaspStatsNg::js_safe_cor(prep$ana_df[, i], .rest_scores(prep$ana_df, i))
         }
       }
       if (nzchar(inc_note)) item_fns <- c(item_fns, inc_note)
@@ -435,42 +419,30 @@ reliabilityMultidimensionalBayesian <- jaspNg::jasp_analysis(
     if (length(rev_disp) > 0L) item_fns <- c(item_fns, .reverse_scaled_footnote(rev_disp))
 
     item_cols <- list(jaspNg::jasp_col("item", "Item", "string"))
+    item_df <- data.frame(item = disp_names, stringsAsFactors = FALSE)
     if (show_ot) {
       ov <- "McDonald's \u03c9\u209c (if item dropped)"
       item_cols[[length(item_cols) + 1L]] <- jaspNg::jasp_col("omegaT",      pt_hdr, "number", overtitle = ov)
       item_cols[[length(item_cols) + 1L]] <- jaspNg::jasp_col("omegaTLower", sprintf("Lower %s%% CI", ci_pct), "number", overtitle = ov)
       item_cols[[length(item_cols) + 1L]] <- jaspNg::jasp_col("omegaTUpper", sprintf("Upper %s%% CI", ci_pct), "number", overtitle = ov)
+      item_df$omegaT <- omt_sum[1L, ]; item_df$omegaTLower <- omt_sum[2L, ]; item_df$omegaTUpper <- omt_sum[3L, ]
     }
     if (show_oh) {
       ov <- "McDonald's \u03c9\u2095 (if item dropped)"
       item_cols[[length(item_cols) + 1L]] <- jaspNg::jasp_col("omegaH",      pt_hdr, "number", overtitle = ov)
       item_cols[[length(item_cols) + 1L]] <- jaspNg::jasp_col("omegaHLower", sprintf("Lower %s%% CI", ci_pct), "number", overtitle = ov)
       item_cols[[length(item_cols) + 1L]] <- jaspNg::jasp_col("omegaHUpper", sprintf("Upper %s%% CI", ci_pct), "number", overtitle = ov)
+      item_df$omegaH <- omh_sum[1L, ]; item_df$omegaHLower <- omh_sum[2L, ]; item_df$omegaHUpper <- omh_sum[3L, ]
     }
     if (show_ir) {
       item_cols[[length(item_cols) + 1L]] <- jaspNg::jasp_col("itemRestCorrelation", "Item-rest correlation", "number")
+      item_df$itemRestCorrelation <- ir_vec
     }
-
-    item_rows <- lapply(seq_len(k), function(i) {
-      r <- list(item = disp_names[i])
-      if (show_ot) {
-        r$omegaT <- .num_or_null(omt_sum[1L, i])
-        r$omegaTLower <- .num_or_null(omt_sum[2L, i])
-        r$omegaTUpper <- .num_or_null(omt_sum[3L, i])
-      }
-      if (show_oh) {
-        r$omegaH <- .num_or_null(omh_sum[1L, i])
-        r$omegaHLower <- .num_or_null(omh_sum[2L, i])
-        r$omegaHUpper <- .num_or_null(omh_sum[3L, i])
-      }
-      if (show_ir) r$itemRestCorrelation <- .num_or_null(ir_vec[i])
-      r
-    })
     report$table(
       id        = "item_table",
       title     = "Bayesian Individual Item Reliability Statistics",
       columns   = item_cols,
-      rows      = item_rows,
+      rows      = item_df,
       footnotes = item_fns
     )
   }
@@ -488,11 +460,11 @@ reliabilityMultidimensionalBayesian <- jaspNg::jasp_analysis(
       s <- as.vector(ch)
       mean(s > low_b) - mean(s > high_b)
     }
-    prows <- list(list(coefficient = omt_lbl, posterior = .num_or_null(prob_in(fit$omega_t$chains))))
+    prows <- list(list(coefficient = omt_lbl, posterior = jaspNg::jasp_cell_num(prob_in(fit$omega_t$chains))))
     if (has_omh) {
       prows[[length(prows) + 1L]] <- list(
         coefficient = omh_lbl,
-        posterior   = if (omh_est) .num_or_null(prob_in(fit$omega_h$chains)) else NULL
+        posterior   = if (omh_est) jaspNg::jasp_cell_num(prob_in(fit$omega_h$chains)) else NULL
       )
     }
     report$table(
@@ -521,19 +493,19 @@ reliabilityMultidimensionalBayesian <- jaspNg::jasp_analysis(
       report$table(id = "fit_table", title = "Fit Measures of the Factor Model",
                    columns = fit_cols, rows = list(), footnotes = fm$error)
     } else {
-      srmr_ci <- .hpd_coda(fm$srmr_samp, prob = ci_fit)
+      srmr_ci <- jaspBayesNg::jb_hpd_interval(fm$srmr_samp, prob = ci_fit)
       cred_lbl <- sprintf("%s%% CI", .fmt_ci_pct(ci_fit))
       frows <- list(
-        list(estimate = "Point estimate", lr = .num_or_null(fm$LR),
-             srmr = .num_or_null(fm$srmr_pointEst), rmsea = .num_or_null(fm$rmsea_pointEst)),
+        list(estimate = "Point estimate", lr = jaspNg::jasp_cell_num(fm$LR),
+             srmr = jaspNg::jasp_cell_num(fm$srmr_pointEst), rmsea = jaspNg::jasp_cell_num(fm$rmsea_pointEst)),
         list(estimate = sprintf("%s lower bound", cred_lbl), lr = NULL,
-             srmr = .num_or_null(srmr_ci[1L]), rmsea = .num_or_null(fm$rmsea_ci[1L])),
+             srmr = jaspNg::jasp_cell_num(srmr_ci[1L]), rmsea = jaspNg::jasp_cell_num(fm$rmsea_ci[1L])),
         list(estimate = sprintf("%s upper bound", cred_lbl), lr = NULL,
-             srmr = .num_or_null(srmr_ci[2L]), rmsea = .num_or_null(fm$rmsea_ci[2L]))
+             srmr = jaspNg::jasp_cell_num(srmr_ci[2L]), rmsea = jaspNg::jasp_cell_num(fm$rmsea_ci[2L]))
       )
       if (!isTRUE(fm$imputed)) {
         frows[[4L]] <- list(estimate = "Relative to cutoff", lr = NULL, srmr = NULL,
-                            rmsea = .num_or_null(fm$p_rmsea))
+                            rmsea = jaspNg::jasp_cell_num(fm$p_rmsea))
         ffn <- sprintf("'Relative to cutoff' denotes the posterior probability that the B-RMSEA is smaller than the cutoff of %.2f.",
                        opts$fit_measures_cutoff_rmsea)
       } else {
@@ -558,18 +530,21 @@ reliabilityMultidimensionalBayesian <- jaspNg::jasp_analysis(
       for (nm in names(coefs)) {
         cobj <- coefs[[nm]]
         samps <- as.vector(cobj$chains)
-        hpd <- .hpd_coda(samps, prob = ci_level)
+        sm <- jaspBayesNg::jb_summarize_posterior_draws(samps, ci_level = ci_level, interval = "hpd")
         p_dens <- if (!is.null(prior_samps) && !is.null(prior_samps[[cobj$pkey]])) {
           .kde_on_range(prior_samps[[cobj$pkey]], from = 0, to = 1, n_grid = 512L)
         } else NULL
         spec <- .plot_reliability_posterior(
           samples     = samps,
-          hpd_lo      = hpd[1L],
-          hpd_hi      = hpd[2L],
+          hpd_lo      = sm$lower,
+          hpd_hi      = sm$upper,
           label       = cobj$label,
           fixed_range = isTRUE(opts$posterior_plot_fixed_range),
           shade       = shade,
-          prior_dens  = p_dens
+          prior_dens  = p_dens,
+          point_est   = sm[[pt_method]],
+          point_label = pt_method,
+          ci_level    = ci_level
         )
         if (!is.null(spec)) psec$plot(jaspNg::jasp_safe_slug_id("post", nm), cobj$label, spec)
       }

@@ -11,8 +11,13 @@ BlandAltmanOptions <- jaspNg::jasp_options(
 
 .step_bland_altman_pair <- jaspNg::jasp_step(cache = "auto") %jasp% function(view, v1, v2) {
   df <- view$to_data_frame(include_row_id = TRUE)
-  x1 <- .coerce_to_numeric(df[[v1]])
-  x2 <- .coerce_to_numeric(df[[v2]])
+  c1 <- jaspNg::jasp_coerce_numeric(df[[v1]], label = v1, allow_ordinal_labels = TRUE, allow_na = TRUE, allow_inf = FALSE, error_mode = "list")
+  c2 <- jaspNg::jasp_coerce_numeric(df[[v2]], label = v2, allow_ordinal_labels = TRUE, allow_na = TRUE, allow_inf = FALSE, error_mode = "list")
+  if (!isTRUE(c1$ok) || !isTRUE(c2$ok)) {
+    return(list(ok = FALSE, error = if (!isTRUE(c1$ok)) c1$error else c2$error))
+  }
+  x1 <- c1$value
+  x2 <- c2$value
   rids <- as.integer(df[["__row_id"]])
 
   keep <- !is.na(x1) & !is.na(x2)
@@ -26,52 +31,37 @@ BlandAltmanOptions <- jaspNg::jasp_options(
       error = sprintf("At least two complete pairs of measurements are required. Found %d.", length(x1))
     ))
   }
-  if (any(is.infinite(x1)) || any(is.infinite(x2))) {
-    return(list(ok = FALSE, error = "Measurements contain infinite values."))
-  }
 
   diffs <- x1 - x2
   means <- 0.5 * (x1 + x2)
-  obs <- length(diffs)
-  mean_diff <- mean(diffs)
-  sd_diff <- stats::sd(diffs)
-  crit <- 1.96 * sd_diff
-  lower_limit <- mean_diff - crit
-  upper_limit <- mean_diff + crit
+  ms <- jaspStatsNg::js_safe_mean_and_std(diffs)
+  crit <- 1.96 * ms$sd
+  lower_limit <- ms$mean - crit
+  upper_limit <- ms$mean + crit
 
   list(
     ok        = TRUE,
-    obs       = as.integer(obs),
+    obs       = as.integer(ms$n),
     means     = means,
     diffs     = diffs,
     row_ids   = rids,
-    mean_diff = mean_diff,
-    sd_diff   = sd_diff,
-    lines     = c(lower_limit, mean_diff, upper_limit)
+    mean_diff = ms$mean,
+    sd_diff   = ms$sd,
+    lines     = c(lower_limit, ms$mean, upper_limit)
   )
 }
 
 .bland_altman_with_ci <- function(stats_obj, ci_level) {
   obs <- stats_obj$obs
-  mean_diff <- stats_obj$mean_diff
   sd_diff <- stats_obj$sd_diff
-  lower_limit <- stats_obj$lines[1L]
-  upper_limit <- stats_obj$lines[3L]
-
-  t1 <- stats::qt((1 - ci_level) / 2, df = obs - 1)
-  t2 <- stats::qt((ci_level + 1) / 2, df = obs - 1)
   se_mean <- sd_diff / sqrt(obs)
   se_loa  <- sqrt(sd_diff^2 * 3 / obs)
-
-  ci_lines <- c(
-    lower_limit + t1 * se_loa,
-    lower_limit + t2 * se_loa,
-    mean_diff   + t1 * se_mean,
-    mean_diff   + t2 * se_mean,
-    upper_limit + t1 * se_loa,
-    upper_limit + t2 * se_loa
+  df <- obs - 1
+  stats_obj$ci_lines <- c(
+    jaspStatsNg::js_t_ci(stats_obj$lines[1L], se_loa,  df = df, ci_level = ci_level),
+    jaspStatsNg::js_t_ci(stats_obj$lines[2L], se_mean, df = df, ci_level = ci_level),
+    jaspStatsNg::js_t_ci(stats_obj$lines[3L], se_loa,  df = df, ci_level = ci_level)
   )
-  stats_obj$ci_lines <- ci_lines
   stats_obj
 }
 
@@ -153,24 +143,20 @@ blandAltman <- jaspNg::jasp_analysis(
           next
         }
 
-        row_labels <- c("Mean difference + 1.96 SD", "Mean difference", "Mean difference - 1.96 SD")
-        point_vals <- c(res$lines[3L], res$lines[2L], res$lines[1L])
-        lo_vals    <- c(res$ci_lines[5L], res$ci_lines[3L], res$ci_lines[1L])
-        hi_vals    <- c(res$ci_lines[6L], res$ci_lines[4L], res$ci_lines[2L])
-
-        rows <- lapply(seq_len(3L), function(i) {
-          r <- list(names = row_labels[i], agree = .num_or_null(point_vals[i]))
-          if (ci_on) {
-            r$lowerBound <- .num_or_null(lo_vals[i])
-            r$upperBound <- .num_or_null(hi_vals[i])
-          }
-          r
-        })
+        df_rows <- data.frame(
+          names = c("Mean difference + 1.96 SD", "Mean difference", "Mean difference - 1.96 SD"),
+          agree = c(res$lines[3L], res$lines[2L], res$lines[1L]),
+          stringsAsFactors = FALSE
+        )
+        if (ci_on) {
+          df_rows$lowerBound <- c(res$ci_lines[5L], res$ci_lines[3L], res$ci_lines[1L])
+          df_rows$upperBound <- c(res$ci_lines[6L], res$ci_lines[4L], res$ci_lines[2L])
+        }
         tbl_sec$table(
           id        = tid,
           title     = res$title,
           columns   = cols,
-          rows      = rows,
+          rows      = df_rows,
           footnotes = sprintf("The analysis used %d complete pairs of measurements.", res$obs)
         )
       }

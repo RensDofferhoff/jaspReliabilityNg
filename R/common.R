@@ -9,8 +9,8 @@
 }
 
 .disp_name <- function(data, col) {
-  if (is.null(col) || !nzchar(as.character(col)[1L])) return("")
-  col <- as.character(col)[1L]
+  col <- jaspNg::jasp_cell_str(col, default = "")
+  if (!nzchar(col)) return("")
   jaspNg::jasp_decode(tryCatch(data$display_name(col), error = function(e) col))
 }
 
@@ -45,18 +45,69 @@
   split(seq_len(n), rep_len(1:2, n))
 }
 
-.num_or_null <- function(x) {
-  if (is.null(x) || length(x) == 0L) return(NULL)
-  v <- suppressWarnings(as.numeric(x)[1L])
-  if (is.na(v)) return(NULL)
-  v
+.unidim_scale_labels <- c(
+  scaleOmega = "McDonald's \u03c9",
+  scaleAlpha = "Cronbach's \u03b1",
+  scaleLambda2 = "Guttman's \u03bb2",
+  scaleSplithalf = "Split-half coefficient",
+  averageInterItemCorrelation = "Average interitem correlation",
+  scaleMean = "Mean",
+  scaleVar = "Variance",
+  scaleSd = "SD"
+)
+
+.unidim_item_labels <- c(
+  itemDeletedOmega = "McDonald's \u03c9 (if item dropped)",
+  itemDeletedAlpha = "Cronbach's \u03b1 (if item dropped)",
+  itemDeletedLambda2 = "Guttman's \u03bb2 (if item dropped)",
+  itemDeletedSplithalf = "Split-half coefficient (if item dropped)",
+  itemRestCorrelation = "Item-rest correlation",
+  itemMean = "Mean",
+  itemVar = "Variance",
+  itemSd = "SD"
+)
+
+.unidim_flags <- function(opts) {
+  list(
+    scale = c(
+      scaleOmega                  = isTRUE(opts$scale_omega),
+      scaleAlpha                  = isTRUE(opts$scale_alpha),
+      scaleLambda2                = isTRUE(opts$scale_lambda2),
+      scaleSplithalf              = isTRUE(opts$scale_splithalf),
+      averageInterItemCorrelation = isTRUE(opts$average_inter_item_correlation),
+      scaleMean                   = isTRUE(opts$scale_mean),
+      scaleVar                    = isTRUE(opts$scale_var),
+      scaleSd                     = isTRUE(opts$scale_sd)
+    ),
+    item = c(
+      itemDeletedOmega     = isTRUE(opts$item_deleted_omega) && isTRUE(opts$scale_omega),
+      itemDeletedAlpha     = isTRUE(opts$item_deleted_alpha) && isTRUE(opts$scale_alpha),
+      itemDeletedLambda2   = isTRUE(opts$item_deleted_lambda2) && isTRUE(opts$scale_lambda2),
+      itemDeletedSplithalf = isTRUE(opts$item_deleted_splithalf) && isTRUE(opts$scale_splithalf),
+      itemRestCorrelation  = isTRUE(opts$item_rest_correlation),
+      itemMean             = isTRUE(opts$item_mean),
+      itemVar              = isTRUE(opts$item_var),
+      itemSd               = isTRUE(opts$item_sd)
+    )
+  )
 }
 
-.int_or_null <- function(x) {
-  if (is.null(x) || length(x) == 0L) return(NULL)
-  v <- suppressWarnings(as.numeric(x)[1L])
-  if (!is.finite(v)) return(NULL)
-  as.integer(round(v))
+.prep_safe_num_df <- function(view, cols, disp_names, rev_tokens, bounds = NULL, listwise_first = FALSE) {
+  df_raw <- view$to_data_frame()[, cols, drop = FALSE]
+  n_old <- nrow(df_raw)
+  num_df <- as.data.frame(lapply(df_raw, .coerce_to_numeric), stringsAsFactors = FALSE)
+  safe_names <- paste0("v", seq_along(cols))
+  names(num_df) <- safe_names
+  tok_to_safe <- stats::setNames(safe_names, cols)
+  safe_to_disp <- stats::setNames(disp_names, safe_names)
+  if (isTRUE(listwise_first)) {
+    num_df <- num_df[stats::complete.cases(num_df), , drop = FALSE]
+  }
+  rev_safe <- unname(tok_to_safe[intersect(rev_tokens, cols)])
+  if (length(rev_safe) > 0L) {
+    num_df <- .reverse_score_df(num_df, rev_safe, bounds = bounds, safe_to_display = safe_to_disp)
+  }
+  list(df = num_df, n_old = n_old, safe_names = safe_names, tok_to_safe = tok_to_safe)
 }
 
 .infer_var_types <- function(vars, df, explicit_types = NULL) {
@@ -73,28 +124,15 @@
   }, character(1L), USE.NAMES = FALSE)
 }
 
+# Thin wrapper around jasp_coerce_numeric() that preserves factor integer codes
+# for labeled ordinal Likert items (e.g. "Strongly Disagree".."Strongly Agree").
 .coerce_to_numeric <- function(x) {
-  x_num <- jaspNg::jasp_to_numeric(x)
-  if (is.factor(x)) {
-    non_miss <- !is.na(x) & nzchar(trimws(as.character(x)))
-    if (any(is.na(x_num[non_miss]))) return(as.numeric(x))
-  }
-  x_num
-}
-
-.make_alias_map <- function(cols, data, prefix = "v") {
-  am <- jaspNg::jasp_alias_map(cols, prefix = prefix)
-  disp <- .disp_names(data, am$cols)
-  safe <- unname(am$to_safe)
-  list(
-    tokens          = am$cols,
-    safe            = safe,
-    display         = disp,
-    token_to_safe   = am$to_safe,
-    safe_to_token   = am$to_orig,
-    safe_to_display = stats::setNames(disp, safe),
-    token_to_disp   = stats::setNames(disp, am$cols)
+  res <- jaspNg::jasp_coerce_numeric(
+    x, allow_ordinal_labels = TRUE, allow_na = TRUE, allow_inf = TRUE, error_mode = "list"
   )
+  if (isTRUE(res$ok)) return(res$value)
+  if (is.factor(x)) return(as.numeric(x))
+  jaspNg::jasp_to_numeric(x)
 }
 
 # ── Shared reliability data validation & reverse scoring ──────────────────────
@@ -174,7 +212,10 @@
 .check_loadings_footnote <- function(df, disp_names) {
   if (ncol(df) < 2L) return("Please enter at least 2 variables to do an analysis.")
   notes <- character(0)
-  prin <- tryCatch(suppressWarnings(psych::principal(df)), error = function(e) NULL)
+  prin <- tryCatch(
+    jaspNg::jasp_with_sandbox_guards(psych::principal(df), quiet = TRUE, suppress_warnings = TRUE),
+    error = function(e) NULL
+  )
   if (!is.null(prin) && !is.null(prin$loadings)) {
     idx <- as.numeric(prin$loadings[, 1L]) < 0
     sidx <- sum(idx, na.rm = TRUE)
@@ -189,7 +230,7 @@
       ))
     }
   }
-  cr <- suppressWarnings(stats::cor(df, use = "pairwise.complete.obs"))
+  cr <- jaspStatsNg::js_safe_cor_matrix(df)
   if (is.matrix(cr)) {
     cr[lower.tri(cr, diag = TRUE)] <- 0
     pos <- which(round(cr, 3L) == 1, arr.ind = TRUE)
@@ -481,11 +522,6 @@
   if (!is.finite(V) || V < 0) NA_real_ else sqrt(V)
 }
 
-.conf_cor_z <- function(cr, n, alpha) {
-  if (!is.finite(cr) || abs(cr) >= 1) return(c(NA_real_, NA_real_))
-  unname(jaspStatsNg::js_correlation_ci(r = cr, n = n, method = "pearson", ci_level = alpha))
-}
-
 # ── Single-factor Omega CFA & PFA helpers ─────────────────────────────────────
 
 .apply_omega_pfa <- function(m, loadings = FALSE) {
@@ -529,11 +565,14 @@
   dat <- as.data.frame(.scale_item_matrix(data)$X)
   colnames(dat) <- spec$names
 
-  fit <- if (isTRUE(pairwise)) {
-    tryCatch(suppressWarnings(Bayesrel:::fitmodelMis(spec$syntax, dat)), error = function(e) NULL)
-  } else {
-    tryCatch(suppressWarnings(Bayesrel:::fitmodel(spec$syntax, dat)), error = function(e) NULL)
-  }
+  fit <- tryCatch(
+    jaspNg::jasp_with_sandbox_guards(
+      if (isTRUE(pairwise)) Bayesrel:::fitmodelMis(spec$syntax, dat) else Bayesrel:::fitmodel(spec$syntax, dat),
+      quiet = TRUE,
+      suppress_warnings = TRUE
+    ),
+    error = function(e) NULL
+  )
 
   if (is.null(fit)) {
     return(list(
@@ -576,7 +615,13 @@
 
 .fit_model_cov <- function(mod, sample_cov, sample_nobs = 500L, missing = "listwise") {
   tryCatch(
-    suppressWarnings(lavaan::cfa(mod, sample.cov = sample_cov, sample.nobs = sample_nobs, std.lv = TRUE, missing = missing)),
+    jaspNg::jasp_with_sandbox_guards(
+      lavaan::cfa(mod, sample.cov = sample_cov, sample.nobs = sample_nobs, std.lv = TRUE, missing = missing),
+      single_core = FALSE,
+      null_device = FALSE,
+      quiet = TRUE,
+      suppress_warnings = FALSE
+    ),
     error = function(e) NULL,
     warning = function(w) NULL
   )
@@ -669,31 +714,25 @@
   x <- as.numeric(x)
   x <- x[is.finite(x)]
   if (length(x) == 0L) return(NA_real_)
-  if (identical(method, "median")) stats::median(x) else mean(x)
+  if (identical(method, "median")) stats::median(x) else jaspStatsNg::js_safe_mean(x)
 }
 
-.hpd_coda <- function(x, prob = 0.95) {
-  x <- as.numeric(x)
-  x <- x[is.finite(x)]
-  if (length(x) < 2L) return(c(NA_real_, NA_real_))
-  iv <- coda::HPDinterval(coda::mcmc(x), prob = prob)
-  c(as.numeric(iv[1L, "lower"]), as.numeric(iv[1L, "upper"]))
-}
-
-.rhat_chains <- function(chains, autoburnin = FALSE) {
-  # chains is [n_chains x n_iter]
-  mcmc_list <- coda::as.mcmc.list(lapply(seq_len(nrow(chains)), function(i) coda::mcmc(chains[i, ])))
-  tryCatch(
-    as.numeric(coda::gelman.diag(mcmc_list, autoburnin = autoburnin)$psrf[1L, 1L]),
-    error = function(e) NA_real_
-  )
-}
-
-.ess_chains <- function(chains) {
-  tryCatch(
-    as.numeric(sum(coda::effectiveSize(t(chains)))),
-    error = function(e) NA_real_
-  )
+# Summarize [n_chains x n_iter] MCMC chains via jaspBayesNg (rank-normalized split-Rhat, bulk ESS, HPD).
+.summarize_chains <- function(chains, pt_method = "mean", ci_level = 0.95, need_diag = FALSE) {
+  if (isTRUE(need_diag)) {
+    sm <- jaspBayesNg::jb_mcmc_diagnostics(
+      t(chains), ci_level = ci_level, max_lag = 0L, interval_type = "hpd"
+    )$summary
+    return(list(
+      est   = as.numeric(sm[[pt_method]][1L]),
+      lower = as.numeric(sm$ci_lower[1L]),
+      upper = as.numeric(sm$ci_upper[1L]),
+      rhat  = as.numeric(sm$rhat[1L]),
+      ess   = as.numeric(sm$ess[1L])
+    ))
+  }
+  sm <- jaspBayesNg::jb_summarize_posterior_draws(as.vector(chains), ci_level = ci_level, interval = "hpd")
+  list(est = sm[[pt_method]], lower = sm$lower, upper = sm$upper, rhat = NA_real_, ess = NA_real_)
 }
 
 .get_approx_density <- function(x) {
@@ -744,14 +783,14 @@
   restrict <- !is.null(relevant_levels) && !setequal(u, relevant_levels)
   if (restrict) u <- intersect(u, relevant_levels)
 
-  if (!any(is_factor_col) && !anyNA(suppressWarnings(as.numeric(u)))) {
-    return(list(levels = u[order(as.numeric(u))], ordered = TRUE))
+  if (!any(is_factor_col) && !anyNA(jaspNg::jasp_to_numeric(u))) {
+    return(list(levels = u[order(jaspNg::jasp_to_numeric(u))], ordered = TRUE))
   }
 
   edges <- do.call(rbind, lapply(seq_along(level_sets), function(i) {
     lv <- level_sets[[i]]
-    if (!is_factor_col[i] && !anyNA(suppressWarnings(as.numeric(lv)))) {
-      lv <- lv[order(as.numeric(lv))]
+    if (!is_factor_col[i] && !anyNA(jaspNg::jasp_to_numeric(lv))) {
+      lv <- lv[order(jaspNg::jasp_to_numeric(lv))]
     }
     if (length(lv) < 2L) NULL else cbind(lv[-length(lv)], lv[-1L])
   }))
@@ -842,9 +881,7 @@
 
 .kendall_w_ratings <- function(dataset) {
   cols <- lapply(dataset, function(x) {
-    if (is.factor(x)) as.numeric(x)
-    else if (is.character(x)) suppressWarnings(as.numeric(x))
-    else as.numeric(x)
+    if (is.factor(x)) as.numeric(x) else jaspNg::jasp_to_numeric(x)
   })
   mat <- do.call(cbind, cols)
   colnames(mat) <- colnames(dataset)
@@ -854,7 +891,7 @@
 .kripp_alpha_ratings <- function(dataset, method) {
   if (!any(.rater_is_discrete(dataset))) return(as.matrix(dataset))
   if (method %in% c("interval", "ratio")) {
-    cols <- lapply(dataset, function(x) suppressWarnings(as.numeric(as.character(x))))
+    cols <- lapply(dataset, jaspNg::jasp_to_numeric)
     mat <- do.call(cbind, cols)
     colnames(mat) <- colnames(dataset)
     return(mat)
@@ -971,11 +1008,8 @@
   for (i in seq_along(factors)) {
     f <- factors[[i]]
     if (length(f$indicators) == 0L) next
-    nm <- as.character(f$name %||% "")[1L]
-    if (is.na(nm) || !nzchar(nm)) nm <- paste0("Factor", i)
-    ttl <- as.character(f$title %||% "")[1L]
-    if (is.na(ttl) || !nzchar(ttl)) ttl <- nm
-    out <- c(out, ttl)
+    nm <- jaspNg::jasp_cell_str(f$name, default = paste0("Factor", i))
+    out <- c(out, jaspNg::jasp_cell_str(f$title, default = nm))
   }
   out
 }

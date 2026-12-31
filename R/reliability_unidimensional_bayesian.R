@@ -60,26 +60,13 @@ ReliabilityUnidimensionalBayesianOptions <- jaspNg::jasp_options(
 
 .step_rub_prep <- jaspNg::jasp_step(cache = "auto") %jasp% function(
     view, vars, disp_names, rev_tokens, na_action, samples, burnin, thinning) {
-  df_raw <- view$to_data_frame()[, vars, drop = FALSE]
-  n_old <- nrow(df_raw)
-  num_df <- as.data.frame(lapply(df_raw, .coerce_to_numeric), stringsAsFactors = FALSE)
-  safe_names <- paste0("v", seq_along(vars))
-  names(num_df) <- safe_names
-  tok_to_safe <- stats::setNames(safe_names, vars)
-  safe_to_disp <- stats::setNames(disp_names, safe_names)
-
-  if (identical(na_action, "listwise")) {
-    num_df <- num_df[stats::complete.cases(num_df), , drop = FALSE]
-  }
-  rev_safe <- unname(tok_to_safe[intersect(rev_tokens, vars)])
-  if (length(rev_safe) > 0L) {
-    num_df <- .reverse_score_df(num_df, rev_safe, bounds = NULL, safe_to_display = safe_to_disp)
-  }
-
+  p <- .prep_safe_num_df(view, vars, disp_names, rev_tokens,
+                         listwise_first = identical(na_action, "listwise"))
+  num_df <- p$df
   .check_reliability_data(num_df, disp_names, bayes = TRUE, samples = samples, burnin = burnin, thinning = thinning)
 
   na_note <- ""
-  if (identical(na_action, "listwise") && n_old > nrow(num_df)) {
+  if (identical(na_action, "listwise") && p$n_old > nrow(num_df)) {
     use_cases <- "complete.obs"
     pairwise <- FALSE
     na_note <- sprintf("Of the observations, %.0f complete cases were used.", nrow(num_df))
@@ -323,57 +310,17 @@ reliabilityUnidimensionalBayesian <- jaspNg::jasp_analysis(
   pt_method <- opts$point_estimate
   pt_hdr <- sprintf("Posterior %s", pt_method)
 
-  item_omega <- isTRUE(opts$item_deleted_omega) && isTRUE(opts$scale_omega)
-  item_alpha <- isTRUE(opts$item_deleted_alpha) && isTRUE(opts$scale_alpha)
-  item_l2    <- isTRUE(opts$item_deleted_lambda2) && isTRUE(opts$scale_lambda2)
-  item_sh    <- isTRUE(opts$item_deleted_splithalf) && isTRUE(opts$scale_splithalf)
-
-  scale_flags <- c(
-    scaleOmega = isTRUE(opts$scale_omega),
-    scaleAlpha = isTRUE(opts$scale_alpha),
-    scaleLambda2 = isTRUE(opts$scale_lambda2),
-    scaleSplithalf = isTRUE(opts$scale_splithalf),
-    averageInterItemCorrelation = isTRUE(opts$average_inter_item_correlation),
-    scaleMean = isTRUE(opts$scale_mean),
-    scaleVar = isTRUE(opts$scale_var),
-    scaleSd = isTRUE(opts$scale_sd)
-  )
-  scale_labels <- c(
-    scaleOmega = "McDonald's \u03c9",
-    scaleAlpha = "Cronbach's \u03b1",
-    scaleLambda2 = "Guttman's \u03bb2",
-    scaleSplithalf = "Split-half coefficient",
-    averageInterItemCorrelation = "Average interitem correlation",
-    scaleMean = "Mean",
-    scaleVar = "Variance",
-    scaleSd = "SD"
-  )
+  flags <- .unidim_flags(opts)
+  scale_flags <- flags$scale
+  item_flags  <- flags$item
+  scale_labels <- .unidim_scale_labels
   plot_labels <- c(
     scaleOmega = "McDonald's \u03c9",
     scaleAlpha = "Cronbach's \u03b1",
     scaleLambda2 = "Guttman's \u03bb\u2082",
     scaleSplithalf = "Split-half coefficient"
   )
-  item_flags <- c(
-    itemDeletedOmega = item_omega,
-    itemDeletedAlpha = item_alpha,
-    itemDeletedLambda2 = item_l2,
-    itemDeletedSplithalf = item_sh,
-    itemRestCorrelation = isTRUE(opts$item_rest_correlation),
-    itemMean = isTRUE(opts$item_mean),
-    itemVar = isTRUE(opts$item_var),
-    itemSd = isTRUE(opts$item_sd)
-  )
-  item_labels <- c(
-    itemDeletedOmega = "McDonald's \u03c9 (if item dropped)",
-    itemDeletedAlpha = "Cronbach's \u03b1 (if item dropped)",
-    itemDeletedLambda2 = "Guttman's \u03bb2 (if item dropped)",
-    itemDeletedSplithalf = "Split-half coefficient (if item dropped)",
-    itemRestCorrelation = "Item-rest correlation",
-    itemMean = "Mean",
-    itemVar = "Variance",
-    itemSd = "SD"
-  )
+  item_labels <- .unidim_item_labels
 
   scale_cols <- list(
     jaspNg::jasp_col("coefficient", "Coefficient", "string"),
@@ -478,26 +425,25 @@ reliabilityUnidimensionalBayesian <- jaspNg::jasp_analysis(
   }
 
   # ── Scale Table ──
+  need_diag <- isTRUE(opts$r_hat) || isTRUE(opts$effective_sample_size)
   scale_rows <- list()
   for (nm in names(which(scale_flags))) {
     if (nm %in% names(scale_chains)) {
-      ch <- scale_chains[[nm]]
-      est <- .point_est_val(as.vector(ch), pt_method)
-      hpd <- .hpd_coda(as.vector(ch), prob = ci_scale)
-      r <- list(coefficient = unname(scale_labels[nm]), estimate = .num_or_null(est),
-                lower = .num_or_null(hpd[1L]), upper = .num_or_null(hpd[2L]))
-      if (isTRUE(opts$r_hat)) r$rHat <- .num_or_null(.rhat_chains(ch, autoburnin = TRUE))
-      if (isTRUE(opts$effective_sample_size)) r$ess <- .num_or_null(.ess_chains(ch))
+      sm <- .summarize_chains(scale_chains[[nm]], pt_method, ci_scale, need_diag = need_diag)
+      r <- list(coefficient = unname(scale_labels[nm]), estimate = jaspNg::jasp_cell_num(sm$est),
+                lower = jaspNg::jasp_cell_num(sm$lower), upper = jaspNg::jasp_cell_num(sm$upper))
+      if (isTRUE(opts$r_hat)) r$rHat <- jaspNg::jasp_cell_num(sm$rhat)
+      if (isTRUE(opts$effective_sample_size)) r$ess <- jaspNg::jasp_cell_num(sm$ess)
       scale_rows[[length(scale_rows) + 1L]] <- r
     } else {
       val <- switch(
         nm,
-        scaleMean = .score_statistic(prep$df_safe, opts$mean_sd_scores_method, mean),
-        scaleVar  = .score_statistic(prep$df_safe, opts$mean_sd_scores_method, stats::var),
-        scaleSd   = .score_statistic(prep$df_safe, opts$mean_sd_scores_method, stats::sd),
+        scaleMean = .score_statistic(prep$df_safe, opts$mean_sd_scores_method, jaspStatsNg::js_safe_mean),
+        scaleVar  = .score_statistic(prep$df_safe, opts$mean_sd_scores_method, jaspStatsNg::js_safe_var),
+        scaleSd   = .score_statistic(prep$df_safe, opts$mean_sd_scores_method, jaspStatsNg::js_safe_std),
         NA_real_
       )
-      r <- list(coefficient = unname(scale_labels[nm]), estimate = .num_or_null(val), lower = NULL, upper = NULL)
+      r <- list(coefficient = unname(scale_labels[nm]), estimate = jaspNg::jasp_cell_num(val), lower = NULL, upper = NULL)
       if (isTRUE(opts$r_hat)) r$rHat <- NULL
       if (isTRUE(opts$effective_sample_size)) r$ess <- NULL
       scale_rows[[length(scale_rows) + 1L]] <- r
@@ -526,10 +472,27 @@ reliabilityUnidimensionalBayesian <- jaspNg::jasp_analysis(
     item_lo  <- list()
     item_hi  <- list()
 
+    record_item_mat <- function(key, ms, save_samps = TRUE) {
+      if (is.null(ms)) {
+        item_est[[key]] <<- rep(NA_real_, k)
+        item_lo[[key]]  <<- rep(NA_real_, k)
+        item_hi[[key]]  <<- rep(NA_real_, k)
+        return(invisible(NULL))
+      }
+      if (isTRUE(save_samps)) item_samps[[key]] <<- ms
+      sm_mat <- apply(ms, 2L, function(col) {
+        sm <- jaspBayesNg::jb_summarize_posterior_draws(col, ci_level = ci_item, interval = "hpd")
+        c(sm[[pt_method]], sm$lower, sm$upper)
+      })
+      item_est[[key]] <<- sm_mat[1L, ]
+      item_lo[[key]]  <<- sm_mat[2L, ]
+      item_hi[[key]]  <<- sm_mat[3L, ]
+    }
+
     if (item_flags["itemDeletedOmega"]) {
+      mat_s <- NULL
       if (k > 2L) {
         # Loop OUTSIDE cached step per dropped item
-        mat_s <- NULL
         for (i in seq_len(k)) {
           sf_i <- if (set_seed) {
             .step_rub_omega_item_one(prep, i, n_samp, n_burn, n_thin, n_ch, a0, b0, m0, seed)
@@ -547,70 +510,31 @@ reliabilityUnidimensionalBayesian <- jaspNg::jasp_analysis(
           if (is.null(mat_s)) mat_s <- matrix(NA_real_, length(v_i), k)
           mat_s[, i] <- v_i
         }
-        item_samps$itemDeletedOmega <- mat_s
-        item_est$itemDeletedOmega <- apply(mat_s, 2L, .point_est_val, method = pt_method)
-        hpds <- apply(mat_s, 2L, .hpd_coda, prob = ci_item)
-        item_lo$itemDeletedOmega <- hpds[1L, ]; item_hi$itemDeletedOmega <- hpds[2L, ]
-      } else {
-        item_est$itemDeletedOmega <- rep(NA_real_, k)
-        item_lo$itemDeletedOmega  <- rep(NA_real_, k)
-        item_hi$itemDeletedOmega  <- rep(NA_real_, k)
       }
+      record_item_mat("itemDeletedOmega", mat_s)
     }
 
     cov_item_drop <- function(cov_arr, fn, ...) {
       dd <- dim(cov_arr)
       flat <- array(cov_arr, c(dd[1L] * dd[2L], dd[3L], dd[4L]))
       out <- matrix(NA_real_, dd[1L] * dd[2L], dd[3L])
-      for (i in seq_len(dd[3L])) {
-        out[, i] <- apply(flat[, -i, -i, drop = FALSE], 1L, fn, ...)
-      }
+      for (i in seq_len(dd[3L])) out[, i] <- apply(flat[, -i, -i, drop = FALSE], 1L, fn, ...)
       out
     }
 
     if (item_flags["itemDeletedAlpha"]) {
-      if (k > 2L && !is.null(gibbs_cov)) {
-        ms <- cov_item_drop(if (is_std) gibbs_cor else gibbs_cov, .apply_alpha_safe)
-        item_samps$itemDeletedAlpha <- ms
-        item_est$itemDeletedAlpha <- apply(ms, 2L, .point_est_val, method = pt_method)
-        hpds <- apply(ms, 2L, .hpd_coda, prob = ci_item)
-        item_lo$itemDeletedAlpha <- hpds[1L, ]; item_hi$itemDeletedAlpha <- hpds[2L, ]
-      } else {
-        item_est$itemDeletedAlpha <- rep(NA_real_, k)
-        item_lo$itemDeletedAlpha <- rep(NA_real_, k); item_hi$itemDeletedAlpha <- rep(NA_real_, k)
-      }
+      record_item_mat("itemDeletedAlpha", if (k > 2L && !is.null(gibbs_cov)) cov_item_drop(if (is_std) gibbs_cor else gibbs_cov, .apply_alpha_safe) else NULL)
     }
-
     if (item_flags["itemDeletedLambda2"]) {
-      if (k > 2L && !is.null(gibbs_cov)) {
-        ms <- cov_item_drop(if (is_std) gibbs_cor else gibbs_cov, .apply_lambda2_safe)
-        item_samps$itemDeletedLambda2 <- ms
-        item_est$itemDeletedLambda2 <- apply(ms, 2L, .point_est_val, method = pt_method)
-        hpds <- apply(ms, 2L, .hpd_coda, prob = ci_item)
-        item_lo$itemDeletedLambda2 <- hpds[1L, ]; item_hi$itemDeletedLambda2 <- hpds[2L, ]
-      } else {
-        item_est$itemDeletedLambda2 <- rep(NA_real_, k)
-        item_lo$itemDeletedLambda2 <- rep(NA_real_, k); item_hi$itemDeletedLambda2 <- rep(NA_real_, k)
-      }
+      record_item_mat("itemDeletedLambda2", if (k > 2L && !is.null(gibbs_cov)) cov_item_drop(if (is_std) gibbs_cor else gibbs_cov, .apply_lambda2_safe) else NULL)
     }
-
     if (item_flags["itemDeletedSplithalf"]) {
-      if (k > 2L && !is.null(gibbs_cov)) {
-        splits <- .odd_even_splits(k - 1L)
-        ms <- cov_item_drop(gibbs_cov, .splithalf_cor, splits = splits, standardized = is_std)
-        item_samps$itemDeletedSplithalf <- ms
-        item_est$itemDeletedSplithalf <- apply(ms, 2L, .point_est_val, method = pt_method)
-        hpds <- apply(ms, 2L, .hpd_coda, prob = ci_item)
-        item_lo$itemDeletedSplithalf <- hpds[1L, ]; item_hi$itemDeletedSplithalf <- hpds[2L, ]
-      } else {
-        item_est$itemDeletedSplithalf <- rep(NA_real_, k)
-        item_lo$itemDeletedSplithalf <- rep(NA_real_, k); item_hi$itemDeletedSplithalf <- rep(NA_real_, k)
-      }
+      record_item_mat("itemDeletedSplithalf", if (k > 2L && !is.null(gibbs_cov)) cov_item_drop(gibbs_cov, .splithalf_cor, splits = .odd_even_splits(k - 1L), standardized = is_std) else NULL)
     }
 
     if (item_flags["itemRestCorrelation"]) {
+      ms <- NULL
       if (sum(stats::complete.cases(prep$df_safe)) >= .min_complete_rows) {
-        ms <- NULL
         for (i in seq_len(k)) {
           vi <- if (set_seed) {
             .step_rub_item_rest_one(prep, i, n_samp, n_burn, n_thin, n_ch, k0, df0, seed)
@@ -622,49 +546,32 @@ reliabilityUnidimensionalBayesian <- jaspNg::jasp_analysis(
             ms[, i] <- vi
           }
         }
-        if (!is.null(ms)) {
-          item_est$itemRestCorrelation <- apply(ms, 2L, .point_est_val, method = pt_method)
-          hpds <- apply(ms, 2L, .hpd_coda, prob = ci_item)
-          item_lo$itemRestCorrelation <- hpds[1L, ]; item_hi$itemRestCorrelation <- hpds[2L, ]
-        } else {
-          item_est$itemRestCorrelation <- rep(NA_real_, k)
-          item_lo$itemRestCorrelation <- rep(NA_real_, k); item_hi$itemRestCorrelation <- rep(NA_real_, k)
-        }
-      } else {
-        item_est$itemRestCorrelation <- rep(NA_real_, k)
-        item_lo$itemRestCorrelation <- rep(NA_real_, k); item_hi$itemRestCorrelation <- rep(NA_real_, k)
       }
+      record_item_mat("itemRestCorrelation", ms, save_samps = FALSE)
     }
 
-    if (item_flags["itemMean"]) item_est$itemMean <- colMeans(prep$df_safe, na.rm = TRUE)
-    if (item_flags["itemVar"])  item_est$itemVar  <- apply(prep$df_safe, 2L, stats::var, na.rm = TRUE)
-    if (item_flags["itemSd"])   item_est$itemSd   <- apply(prep$df_safe, 2L, stats::sd, na.rm = TRUE)
+    if (item_flags["itemMean"]) item_est$itemMean <- vapply(prep$df_safe, jaspStatsNg::js_safe_mean, numeric(1L), USE.NAMES = FALSE)
+    if (item_flags["itemVar"])  item_est$itemVar  <- vapply(prep$df_safe, jaspStatsNg::js_safe_var,  numeric(1L), USE.NAMES = FALSE)
+    if (item_flags["itemSd"])   item_est$itemSd   <- vapply(prep$df_safe, jaspStatsNg::js_safe_std,  numeric(1L), USE.NAMES = FALSE)
 
     ci_coefs <- c("itemDeletedOmega", "itemDeletedAlpha", "itemDeletedLambda2",
                   "itemDeletedSplithalf", "itemRestCorrelation")
     sel_item <- names(which(item_flags))
     item_cols <- list(jaspNg::jasp_col("variable", "Item", "string"))
+    item_df <- data.frame(variable = disp_names, stringsAsFactors = FALSE)
     for (nm in sel_item) {
       ov <- unname(item_labels[nm])
+      item_df[[paste0("est_", nm)]] <- as.numeric(item_est[[nm]])
       if (nm %in% ci_coefs) {
         item_cols[[length(item_cols) + 1L]] <- jaspNg::jasp_col(paste0("est_", nm), pt_hdr, "number", overtitle = ov)
         item_cols[[length(item_cols) + 1L]] <- jaspNg::jasp_col(paste0("lo_", nm), sprintf("Lower %s%% CI", ci_item_pct), "number", overtitle = ov)
         item_cols[[length(item_cols) + 1L]] <- jaspNg::jasp_col(paste0("hi_", nm), sprintf("Upper %s%% CI", ci_item_pct), "number", overtitle = ov)
+        item_df[[paste0("lo_", nm)]] <- as.numeric(item_lo[[nm]])
+        item_df[[paste0("hi_", nm)]] <- as.numeric(item_hi[[nm]])
       } else {
         item_cols[[length(item_cols) + 1L]] <- jaspNg::jasp_col(paste0("est_", nm), ov, "number")
       }
     }
-    item_rows <- lapply(seq_len(k), function(i) {
-      r <- list(variable = disp_names[i])
-      for (nm in sel_item) {
-        r[[paste0("est_", nm)]] <- .num_or_null(item_est[[nm]][i])
-        if (nm %in% ci_coefs) {
-          r[[paste0("lo_", nm)]] <- .num_or_null(item_lo[[nm]][i])
-          r[[paste0("hi_", nm)]] <- .num_or_null(item_hi[[nm]][i])
-        }
-      }
-      r
-    })
 
     item_fns <- character(0)
     if (length(rev_disp) > 0L) item_fns <- c(item_fns, .reverse_scaled_footnote(rev_disp))
@@ -679,7 +586,7 @@ reliabilityUnidimensionalBayesian <- jaspNg::jasp_analysis(
       id        = "item_table",
       title     = "Bayesian Individual Item Reliability Statistics",
       columns   = item_cols,
-      rows      = item_rows,
+      rows      = item_df,
       footnotes = item_fns
     )
   }
@@ -707,15 +614,18 @@ reliabilityUnidimensionalBayesian <- jaspNg::jasp_analysis(
     reordered_fn <- "The bounds you entered have been rearranged in increasing order to provide meaningful results."
   }
   if (isTRUE(opts$probability_table) && length(plot_coef_names) > 0L) {
-    prob_rows <- lapply(plot_coef_names, function(nm) {
-      post_s <- as.vector(scale_chains[[nm]])
-      prior_s <- get_prior_samps(nm)
-      list(
-        statistic = unname(scale_labels[nm]),
-        prior     = .num_or_null(mean(prior_s > low_b & prior_s < high_b, na.rm = TRUE)),
-        posterior = .num_or_null(mean(post_s > low_b & post_s < high_b, na.rm = TRUE))
-      )
-    })
+    prob_df <- data.frame(
+      statistic = unname(scale_labels[plot_coef_names]),
+      prior     = vapply(plot_coef_names, function(nm) {
+        ps <- get_prior_samps(nm)
+        mean(ps > low_b & ps < high_b, na.rm = TRUE)
+      }, numeric(1L), USE.NAMES = FALSE),
+      posterior = vapply(plot_coef_names, function(nm) {
+        s <- as.vector(scale_chains[[nm]])
+        mean(s > low_b & s < high_b, na.rm = TRUE)
+      }, numeric(1L), USE.NAMES = FALSE),
+      stringsAsFactors = FALSE
+    )
     report$table(
       id    = "probability_table",
       title = sprintf("Probability that Reliability Coefficient is Larger than %.2f and Smaller than %.2f", low_b, high_b),
@@ -724,7 +634,7 @@ reliabilityUnidimensionalBayesian <- jaspNg::jasp_analysis(
         jaspNg::jasp_col("prior",     "Prior",       "number", overtitle = "Probability"),
         jaspNg::jasp_col("posterior", "Posterior",   "number", overtitle = "Probability")
       ),
-      rows      = prob_rows,
+      rows      = prob_df,
       footnotes = reordered_fn
     )
   }
@@ -750,28 +660,28 @@ reliabilityUnidimensionalBayesian <- jaspNg::jasp_analysis(
         title = "Fit Measures for the Single-Factor Model",
         columns = fit_cols,
         rows = list(list(estimate = "At posterior mean parameters", lr = NULL,
-                         srmr = .num_or_null(ofm$srmr), rmsea = NULL, cfi = NULL, tli = NULL)),
+                         srmr = jaspNg::jasp_cell_num(ofm$srmr), rmsea = NULL, cfi = NULL, tli = NULL)),
         footnotes = "B-LR, B-RMSEA, B-CFI, and B-TLI are unavailable with Bayesian imputation. B-SRMR compares the fitted model to the pairwise covariance matrix."
       )
     } else {
       ci_fit <- opts$omega_fit_measures_ci_level
       cred_lbl <- sprintf("%s%% CI", .fmt_ci_pct(ci_fit))
-      rmsea_hpd <- .hpd_coda(ofm$rmsea, prob = ci_fit)
-      cfi_hpd   <- .hpd_coda(ofm$cfi, prob = ci_fit)
-      tli_hpd   <- .hpd_coda(ofm$tli, prob = ci_fit)
+      s_rmsea <- jaspBayesNg::jb_summarize_posterior_draws(ofm$rmsea, ci_level = ci_fit, interval = "hpd")
+      s_cfi   <- jaspBayesNg::jb_summarize_posterior_draws(ofm$cfi,   ci_level = ci_fit, interval = "hpd")
+      s_tli   <- jaspBayesNg::jb_summarize_posterior_draws(ofm$tli,   ci_level = ci_fit, interval = "hpd")
       fit_rows <- list(
-        list(estimate = pt_hdr, lr = .num_or_null(ofm$lr), srmr = .num_or_null(ofm$srmr),
-             rmsea = .num_or_null(.point_est_val(ofm$rmsea, pt_method)),
-             cfi   = .num_or_null(.point_est_val(ofm$cfi, pt_method)),
-             tli   = .num_or_null(.point_est_val(ofm$tli, pt_method))),
+        list(estimate = pt_hdr, lr = jaspNg::jasp_cell_num(ofm$lr), srmr = jaspNg::jasp_cell_num(ofm$srmr),
+             rmsea = jaspNg::jasp_cell_num(s_rmsea[[pt_method]]),
+             cfi   = jaspNg::jasp_cell_num(s_cfi[[pt_method]]),
+             tli   = jaspNg::jasp_cell_num(s_tli[[pt_method]])),
         list(estimate = sprintf("%s lower bound", cred_lbl), lr = NULL, srmr = NULL,
-             rmsea = .num_or_null(rmsea_hpd[1L]), cfi = .num_or_null(cfi_hpd[1L]), tli = .num_or_null(tli_hpd[1L])),
+             rmsea = jaspNg::jasp_cell_num(s_rmsea$lower), cfi = jaspNg::jasp_cell_num(s_cfi$lower), tli = jaspNg::jasp_cell_num(s_tli$lower)),
         list(estimate = sprintf("%s upper bound", cred_lbl), lr = NULL, srmr = NULL,
-             rmsea = .num_or_null(rmsea_hpd[2L]), cfi = .num_or_null(cfi_hpd[2L]), tli = .num_or_null(tli_hpd[2L])),
+             rmsea = jaspNg::jasp_cell_num(s_rmsea$upper), cfi = jaspNg::jasp_cell_num(s_cfi$upper), tli = jaspNg::jasp_cell_num(s_tli$upper)),
         list(estimate = "Relative to cutoff", lr = NULL, srmr = NULL,
-             rmsea = .num_or_null(mean(ofm$rmsea < opts$omega_fit_measures_cutoff_rmsea, na.rm = TRUE)),
-             cfi   = .num_or_null(mean(ofm$cfi > opts$omega_fit_measures_cutoff_cfi_tli, na.rm = TRUE)),
-             tli   = .num_or_null(mean(ofm$tli > opts$omega_fit_measures_cutoff_cfi_tli, na.rm = TRUE)))
+             rmsea = jaspNg::jasp_cell_num(mean(ofm$rmsea < opts$omega_fit_measures_cutoff_rmsea, na.rm = TRUE)),
+             cfi   = jaspNg::jasp_cell_num(mean(ofm$cfi > opts$omega_fit_measures_cutoff_cfi_tli, na.rm = TRUE)),
+             tli   = jaspNg::jasp_cell_num(mean(ofm$tli > opts$omega_fit_measures_cutoff_cfi_tli, na.rm = TRUE)))
       )
       fit_fns <- c(
         if (identical(pt_method, "median")) "B-LR and B-SRMR are evaluated at the posterior mean model parameters." else NULL,
@@ -789,9 +699,6 @@ reliabilityUnidimensionalBayesian <- jaspNg::jasp_analysis(
 
   # ── Standardized Loadings Table ──
   if (scale_flags["scaleOmega"] && isTRUE(opts$standardized_loadings) && !is.null(std_loadings_est)) {
-    lrows <- lapply(seq_along(disp_names), function(i) {
-      list(variable = disp_names[i], loadings = .num_or_null(std_loadings_est[i]))
-    })
     report$table(
       id    = "loadings_table",
       title = "Standardized Loadings of the Single-Factor Model",
@@ -799,7 +706,7 @@ reliabilityUnidimensionalBayesian <- jaspNg::jasp_analysis(
         jaspNg::jasp_col("variable", "Item",                 "string"),
         jaspNg::jasp_col("loadings", "Standardized loading", "number")
       ),
-      rows = lrows
+      rows = data.frame(variable = disp_names, loadings = as.numeric(std_loadings_est), stringsAsFactors = FALSE)
     )
   }
 
@@ -809,7 +716,7 @@ reliabilityUnidimensionalBayesian <- jaspNg::jasp_analysis(
     .add_section(report, "posterior_plots", "Posterior Plots", function(psec) {
       for (nm in plot_coef_names) {
         samps <- as.vector(scale_chains[[nm]])
-        hpd <- .hpd_coda(samps, prob = ci_scale)
+        sm <- jaspBayesNg::jb_summarize_posterior_draws(samps, ci_level = ci_scale, interval = "hpd")
         prior_dens <- NULL
         if (isTRUE(opts$posterior_plot_prior_displayed)) {
           ps <- get_prior_samps(nm)
@@ -817,12 +724,15 @@ reliabilityUnidimensionalBayesian <- jaspNg::jasp_analysis(
         }
         spec <- .plot_reliability_posterior(
           samples     = samps,
-          hpd_lo      = hpd[1L],
-          hpd_hi      = hpd[2L],
+          hpd_lo      = sm$lower,
+          hpd_hi      = sm$upper,
           label       = unname(plot_labels[nm]),
           fixed_range = isTRUE(opts$posterior_plot_fixed_range),
           shade       = shade,
-          prior_dens  = prior_dens
+          prior_dens  = prior_dens,
+          point_est   = sm[[pt_method]],
+          point_label = pt_method,
+          ci_level    = ci_scale
         )
         if (!is.null(spec)) {
           psec$plot(jaspNg::jasp_safe_slug_id("post", tolower(sub("^scale", "", nm))), unname(scale_labels[nm]), spec)

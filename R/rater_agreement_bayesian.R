@@ -325,22 +325,22 @@ raterAgreementBayesian <- jaspNg::jasp_analysis(
 
     rows <- lapply(fit$pairs, function(p) {
       r <- list(ratings = p$label)
-      if (isTRUE(fit$any_missing)) r$n <- .int_or_null(p$n)
+      if (isTRUE(fit$any_missing)) r$n <- jaspNg::jasp_cell_int(p$n)
       if (!is.null(p$failed_for)) {
         r$mean <- NULL
         if (ci_on) { r$lower <- NULL; r$upper <- NULL }
         if (show_obs) { r$observed <- NULL; r$expected <- NULL }
         return(r)
       }
-      hpd <- .hpd_coda(p$kappa, prob = ci_level)
-      r$mean <- .num_or_null(mean(p$kappa))
+      sm <- jaspBayesNg::jb_summarize_posterior_draws(p$kappa, ci_level = ci_level, interval = "hpd")
+      r$mean <- jaspNg::jasp_cell_num(sm$mean)
       if (ci_on) {
-        r$lower <- .num_or_null(hpd[1L])
-        r$upper <- .num_or_null(hpd[2L])
+        r$lower <- jaspNg::jasp_cell_num(sm$lower)
+        r$upper <- jaspNg::jasp_cell_num(sm$upper)
       }
       if (show_obs) {
-        r$observed <- .num_or_null(mean(p$observed))
-        r$expected <- .num_or_null(mean(p$expected))
+        r$observed <- jaspNg::jasp_cell_num(jaspStatsNg::js_safe_mean(p$observed))
+        r$expected <- jaspNg::jasp_cell_num(jaspStatsNg::js_safe_mean(p$expected))
       }
       r
     })

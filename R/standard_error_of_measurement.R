@@ -30,12 +30,8 @@ StandardErrorOfMeasurementOptions <- jaspNg::jasp_options(
 )
 
 .sem_parse_splits <- function(val) {
-  val <- jaspNg::jasp_unwrap_scalar(val)
-  if (is.null(val)) return(NA_integer_)
-  s <- trimws(as.character(val)[1L])
-  if (!nzchar(s)) return(NA_integer_)
-  v <- suppressWarnings(as.integer(as.numeric(s)))
-  if (is.na(v) || v < 2L) NA_integer_ else v
+  v <- jaspNg::jasp_cell_int(jaspNg::jasp_unwrap_scalar(val))
+  if (is.null(v) || v < 2L) NA_integer_ else v
 }
 
 .sem_sum_scores_vec <- function(X) {
@@ -104,24 +100,29 @@ StandardErrorOfMeasurementOptions <- jaspNg::jasp_options(
     jaspNg::jasp_validation_error("Not enough complete observations to run Standard Error of Measurement.")
   }
 
-  num_list <- lapply(df, function(x) suppressWarnings(as.numeric(as.character(x))))
-  not_num <- vapply(num_list, anyNA, logical(1L))
-  if (any(not_num)) {
+  coerced <- lapply(seq_along(vars), function(j) {
+    jaspNg::jasp_coerce_numeric(
+      df[[j]], label = disp_names[j], allow_ordinal_labels = TRUE,
+      allow_na = FALSE, allow_inf = FALSE, error_mode = "list"
+    )
+  })
+  failed <- !vapply(coerced, function(r) isTRUE(r$ok), logical(1L))
+  if (any(failed)) {
+    inf_bad <- vapply(seq_along(vars), function(j) any(is.infinite(jaspNg::jasp_to_numeric(df[[j]]))), logical(1L))
+    if (any(inf_bad)) {
+      jaspNg::jasp_validation_error(sprintf("Variable '%s' contains infinite values.", disp_names[which(inf_bad)[1L]]))
+    }
     jaspNg::jasp_validation_error(sprintf(
       "The following variables have labels that are not numbers: %s. The items must be numerically coded (e.g., 0/1 or 1-5).",
-      paste(disp_names[not_num], collapse = ", ")
+      paste(disp_names[failed], collapse = ", ")
     ))
   }
-  X_df <- as.data.frame(num_list, stringsAsFactors = FALSE)
+  X_df <- as.data.frame(lapply(coerced, `[[`, "value"), stringsAsFactors = FALSE)
   names(X_df) <- paste0("v", seq_along(vars))
   X_mat <- as.matrix(X_df)
 
   for (j in seq_len(ncol(X_mat))) {
-    v <- X_mat[, j]
-    if (any(is.infinite(v))) {
-      jaspNg::jasp_validation_error(sprintf("Variable '%s' contains infinite values.", disp_names[j]))
-    }
-    s <- stats::sd(v)
+    s <- jaspStatsNg::js_safe_std(X_mat[, j])
     if (!is.finite(s) || s == 0) {
       jaspNg::jasp_validation_error(sprintf("Variable '%s' has zero variance.", disp_names[j]))
     }
@@ -157,7 +158,7 @@ StandardErrorOfMeasurementOptions <- jaspNg::jasp_options(
   }
 
   alpha_def <- as.numeric(.apply_alpha_safe(stats::cov(X_mat)))
-  sd_sum <- stats::sd(rowSums(X_mat))
+  sd_sum <- jaspStatsNg::js_safe_std(rowSums(X_mat))
 
   list(
     X_df        = X_df,
@@ -216,7 +217,7 @@ StandardErrorOfMeasurementOptions <- jaspNg::jasp_options(
   res <- tryCatch({
     beta_k <- stats::coef(stats::lm(raw_diff_k ~ stats::poly(S, poly_deg, raw = TRUE)))
     pred <- beta_k[1L] + rowSums(matrix(beta_k[-1L], length(scores), poly_deg, TRUE) * stats::poly(scores, poly_deg, raw = TRUE))
-    suppressWarnings(sqrt(pred))
+    ifelse(is.finite(pred) & pred >= 0, sqrt(pmax(pred, 0)), NA_real_)
   }, error = function(e) rep(NA_real_, length(scores)))
   cbind(score = scores, sem = as.numeric(res))
 }
@@ -239,7 +240,11 @@ StandardErrorOfMeasurementOptions <- jaspNg::jasp_options(
   coded <- as.data.frame(Map(function(item, values) match(item, values) - 1L, X_df, cat_scores))
 
   res <- tryCatch(
-    suppressWarnings(suppressMessages(mirt::mirt(coded, model = 1L, itemtype = ity, verbose = FALSE))),
+    jaspNg::jasp_with_sandbox_guards(
+      mirt::mirt(coded, model = 1L, itemtype = ity, verbose = FALSE),
+      quiet = TRUE,
+      suppress_warnings = TRUE
+    ),
     error = function(e) NULL
   )
   if (is.null(res)) {
@@ -455,7 +460,7 @@ standardErrorOfMeasurement <- jaspNg::jasp_analysis(
         jaspNg::jasp_col("score",   "Sum Score",         "string"),
         jaspNg::jasp_col("average", "Unconditional SEM", "number")
       ),
-      rows = list(list(score = "all", average = .num_or_null(avg_sem)))
+      rows = list(list(score = "all", average = jaspNg::jasp_cell_num(avg_sem)))
     )
   } else {
     cols <- list(
@@ -466,28 +471,26 @@ standardErrorOfMeasurement <- jaspNg::jasp_analysis(
       sprintf("The unconditional SEM value equals %1.3f.", avg_sem),
       prep$coding_note
     )
+    df_rows <- data.frame(
+      score  = vapply(prep$scores, jaspNg::jasp_format_level, character(1L), USE.NAMES = FALSE),
+      counts = as.integer(prep$counts),
+      stringsAsFactors = FALSE
+    )
     for (mkey in names(methods)) {
       m <- methods[[mkey]]
       cols[[length(cols) + 1L]] <- jaspNg::jasp_col(mkey, m$name, "number")
       b <- get_binned(m)
       if (all(is.na(b[, 2L]))) fns <- c(fns, fail_msg(m))
+      df_rows[[mkey]] <- as.numeric(b[, 2L])
     }
     if (any_zero_sem) {
       fns <- c(fns, "A conditional SEM of zero means that no variation was observed within that score group, which typically happens at the lowest and highest possible sum score; it does not indicate perfect measurement precision.")
     }
-    rows <- lapply(seq_along(prep$scores), function(i) {
-      r <- list(score = jaspNg::jasp_format_level(prep$scores[i]), counts = as.integer(prep$counts[i]))
-      for (mkey in names(methods)) {
-        b <- get_binned(methods[[mkey]])
-        r[[mkey]] <- .num_or_null(b[i, 2L])
-      }
-      r
-    })
     report$table(
       id        = "sem_table",
       title     = "Standard Error of Measurement",
       columns   = cols,
-      rows      = rows,
+      rows      = df_rows,
       footnotes = fns
     )
   }
@@ -508,30 +511,28 @@ standardErrorOfMeasurement <- jaspNg::jasp_analysis(
   if (isTRUE(opts$sum_score_ci_table)) {
     cols <- list(jaspNg::jasp_col("score", "Sum Score", "string"))
     fns <- character(0)
+    df_ci_rows <- data.frame(
+      score = vapply(prep$scores, jaspNg::jasp_format_level, character(1L), USE.NAMES = FALSE),
+      stringsAsFactors = FALSE
+    )
     for (mkey in names(methods)) {
       m <- methods[[mkey]]
       cols[[length(cols) + 1L]] <- jaspNg::jasp_col(paste0("lower_", mkey), sprintf("Lower %s%% CI", ci_tbl_pct), "number", overtitle = m$name)
       cols[[length(cols) + 1L]] <- jaspNg::jasp_col(paste0("upper_", mkey), sprintf("Upper %s%% CI", ci_tbl_pct), "number", overtitle = m$name)
       b <- get_binned(m)
       if (all(is.na(b[, 2L]))) fns <- c(fns, fail_msg(m))
+      cm <- ci_by_method[[mkey]]
+      df_ci_rows[[paste0("lower_", mkey)]] <- as.numeric(cm[, 1L])
+      df_ci_rows[[paste0("upper_", mkey)]] <- as.numeric(cm[, 2L])
     }
     if (any_zero_sem) {
       fns <- c(fns, "No confidence interval is reported where the conditional SEM equals zero.")
     }
-    rows <- lapply(seq_along(prep$scores), function(i) {
-      r <- list(score = jaspNg::jasp_format_level(prep$scores[i]))
-      for (mkey in names(methods)) {
-        cm <- ci_by_method[[mkey]]
-        r[[paste0("lower_", mkey)]] <- .num_or_null(cm[i, 1L])
-        r[[paste0("upper_", mkey)]] <- .num_or_null(cm[i, 2L])
-      }
-      r
-    })
     report$table(
       id        = "sem_ci_table",
       title     = "Sum Score CI Table",
       columns   = cols,
-      rows      = rows,
+      rows      = df_ci_rows,
       footnotes = fns
     )
   }

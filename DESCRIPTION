@@ -7,7 +7,7 @@ Description: Complete R Next-Generation port of jaspReliability (Unidimensional 
     Multidimensional Frequentist & Bayesian Reliability, Intraclass Correlation,
     Frequentist & Bayesian Rater Agreement, Bland-Altman Plots, and Standard Error of
     Measurement) with automatic content-addressed step caching, statistical parity via
-    Bayesrel/lavaan/psych/irr/mirt/coda/MASS/LaplacesDemon, and Vega-Lite v6 plots via
+    Bayesrel/lavaan/psych/irr/mirt/MASS/LaplacesDemon, and Vega-Lite v6 plots via
     jaspGraphsNg.
 License: GPL (>= 2)
 Encoding: UTF-8
@@ -15,7 +15,6 @@ Imports:
     Bayesrel,
     LaplacesDemon,
     MASS,
-    coda,
     irr,
     jaspBayesNg,
     jaspGraphsNg,

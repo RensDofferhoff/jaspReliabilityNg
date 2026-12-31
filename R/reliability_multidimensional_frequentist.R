@@ -36,43 +36,36 @@ ReliabilityMultidimensionalFrequentistOptions <- jaspNg::jasp_options(
 
 .step_rmf_prep <- jaspNg::jasp_step(cache = "auto") %jasp% function(
     view, all_items, disp_names, rev_tokens, na_action) {
-  df_raw <- view$to_data_frame()[, all_items, drop = FALSE]
-  num_df <- as.data.frame(lapply(df_raw, .coerce_to_numeric), stringsAsFactors = FALSE)
-  safe_names <- paste0("v", seq_along(all_items))
-  names(num_df) <- safe_names
-  tok_to_safe <- stats::setNames(safe_names, all_items)
-  safe_to_disp <- stats::setNames(disp_names, safe_names)
-
-  rev_safe <- unname(tok_to_safe[intersect(rev_tokens, all_items)])
-  if (length(rev_safe) > 0L) {
-    num_df <- .reverse_score_df(num_df, rev_safe, bounds = NULL, safe_to_display = safe_to_disp)
-  }
-
-  ana_df <- .rmf_analysis_data(num_df, na_action)
+  p <- .prep_safe_num_df(view, all_items, disp_names, rev_tokens)
+  ana_df <- .rmf_analysis_data(p$df, na_action)
   .check_reliability_data(ana_df, disp_names, bayes = FALSE)
-
-  list(
-    df_safe     = num_df,
-    ana_df      = ana_df,
-    safe_names  = safe_names,
-    tok_to_safe = tok_to_safe
-  )
+  list(df_safe = p$df, ana_df = ana_df, safe_names = p$safe_names, tok_to_safe = p$tok_to_safe)
 }
 
 .rmf_fit_once <- function(df_safe, syntax, model_type, ci_level, missing_arg, want_fit) {
-  try(suppressWarnings(Bayesrel::omegasCFA(
-    data         = as.data.frame(df_safe),
-    model        = syntax,
-    model.type   = model_type,
-    interval     = ci_level,
-    missing      = missing_arg,
-    fit.measures = want_fit
-  )), silent = TRUE)
+  try(jaspNg::jasp_with_sandbox_guards(
+    Bayesrel::omegasCFA(
+      data         = as.data.frame(df_safe),
+      model        = syntax,
+      model.type   = model_type,
+      interval     = ci_level,
+      missing      = missing_arg,
+      fit.measures = want_fit
+    ),
+    single_core = FALSE,
+    null_device = FALSE,
+    quiet = TRUE,
+    suppress_warnings = TRUE
+  ), silent = TRUE)
 }
 
 .step_rmf_fit <- jaspNg::jasp_step(cache = "auto") %jasp% function(
     prep, syntax, model_type, ci_level, missing_arg, want_fit, n_factors) {
-  fit <- .rmf_fit_once(prep$df_safe, syntax, model_type, ci_level, missing_arg, want_fit)
+  fit <- jaspNg::jasp_with_sandbox_guards(
+    .rmf_fit_once(prep$df_safe, syntax, model_type, ci_level, missing_arg, want_fit),
+    quiet = TRUE,
+    suppress_warnings = TRUE
+  )
   if (inherits(fit, "try-error")) {
     return(list(ok = FALSE, error = as.character(conditionMessage(attr(fit, "condition")))))
   }
@@ -126,18 +119,20 @@ ReliabilityMultidimensionalFrequentistOptions <- jaspNg::jasp_options(
   samples <- matrix(NA_real_, n_boot, 2L, dimnames = list(NULL, c("omegaT", "omegaH")))
 
   run_loop <- function() {
-    for (i in seq_len(n_boot)) {
-      if ((i %% 10L) == 0L) jaspNg::jasp_check_cancelled()
-      resamp <- boot_data[sample.int(n, size = n, replace = TRUE), , drop = FALSE]
-      fb <- .rmf_fit_once(resamp, syntax, model_type, 0.95, missing_arg, FALSE)
-      if (!inherits(fb, "try-error") && isTRUE(fb$diagnostics$converged)) {
-        samples[i, "omegaT"] <- as.numeric(fb$omega_t$est)[1L]
-        if (!correlated && !is.null(fb$omega_h$est)) {
-          samples[i, "omegaH"] <- as.numeric(fb$omega_h$est)[1L]
+    jaspNg::jasp_with_sandbox_guards({
+      for (i in seq_len(n_boot)) {
+        if ((i %% 10L) == 0L) jaspNg::jasp_check_cancelled()
+        resamp <- boot_data[sample.int(n, size = n, replace = TRUE), , drop = FALSE]
+        fb <- .rmf_fit_once(resamp, syntax, model_type, 0.95, missing_arg, FALSE)
+        if (!inherits(fb, "try-error") && isTRUE(fb$diagnostics$converged)) {
+          samples[i, "omegaT"] <- as.numeric(fb$omega_t$est)[1L]
+          if (!correlated && !is.null(fb$omega_h$est)) {
+            samples[i, "omegaH"] <- as.numeric(fb$omega_h$est)[1L]
+          }
         }
       }
-    }
-    samples
+      samples
+    }, quiet = TRUE, suppress_warnings = TRUE)
   }
   jaspNg::jasp_with_optional_seed(!is.null(seed), seed, run_loop())
 }
@@ -150,7 +145,11 @@ ReliabilityMultidimensionalFrequentistOptions <- jaspNg::jasp_options(
 .step_rmf_item_dropped_one <- jaspNg::jasp_step(cache = "auto") %jasp% function(
     prep, drop_safe_item, reduced_syntax, model_type, missing_arg, omega_h_est) {
   red_df <- prep$ana_df[, setdiff(prep$safe_names, drop_safe_item), drop = FALSE]
-  fit <- .rmf_fit_once(red_df, reduced_syntax, model_type, 0.95, missing_arg, FALSE)
+  fit <- jaspNg::jasp_with_sandbox_guards(
+    .rmf_fit_once(red_df, reduced_syntax, model_type, 0.95, missing_arg, FALSE),
+    quiet = TRUE,
+    suppress_warnings = TRUE
+  )
   if (inherits(fit, "try-error") || !isTRUE(fit$diagnostics$converged)) {
     return(list(omega_t = NA_real_, omega_h = NA_real_, inadmissible = FALSE))
   }
@@ -159,23 +158,6 @@ ReliabilityMultidimensionalFrequentistOptions <- jaspNg::jasp_options(
     omega_h      = if (isTRUE(omega_h_est) && !is.null(fit$omega_h$est)) as.numeric(fit$omega_h$est)[1L] else NA_real_,
     inadmissible = !isTRUE(fit$diagnostics$admissible)
   )
-}
-
-.rmf_reduced_syntax <- function(factors, drop_token, min_size, tok_to_safe) {
-  reduced <- lapply(factors, function(f) setdiff(f$indicators, drop_token))
-  sizes <- lengths(reduced)
-  if (any(sizes[sizes > 0L] < min_size)) return(NULL)
-  lines <- character(0)
-  fi <- 0L
-  for (inds in reduced) {
-    if (length(inds) == 0L) next
-    fi <- fi + 1L
-    safe_inds <- vapply(inds, function(tok) jaspNg::jasp_safe_lookup(tok_to_safe, tok, tok),
-                        character(1L), USE.NAMES = FALSE)
-    lines <- c(lines, sprintf("f%d =~ %s", fi, paste(safe_inds, collapse = " + ")))
-  }
-  if (fi < 2L) return(NULL)
-  paste(lines, collapse = "\n")
 }
 
 .rmf_diag_footnotes <- function(fit, ci_method, gen_unid) {
@@ -264,24 +246,21 @@ reliabilityMultidimensionalFrequentist <- jaspNg::jasp_analysis(
 
   get_ci <- function(key, wald_conf) {
     if (is.null(boot_samples)) return(wald_conf)
-    s <- boot_samples[, key]
-    if (all(is.na(s))) return(c(NA_real_, NA_real_))
-    probs <- c((1 - ci_level) / 2, 1 - (1 - ci_level) / 2)
-    unname(stats::quantile(s, probs = probs, na.rm = TRUE))
+    jaspBayesNg::jb_equal_tailed_interval(boot_samples[, key], prob = ci_level)
   }
 
   # 1. Scale Table
   ot_ci <- get_ci("omegaT", fit$omega_t_conf)
   scale_rows <- list(
-    list(coefficient = "McDonald's \u03c9\u209c", estimate = .num_or_null(fit$omega_t_est),
-         lower = .num_or_null(ot_ci[1L]), upper = .num_or_null(ot_ci[2L]))
+    list(coefficient = "McDonald's \u03c9\u209c", estimate = jaspNg::jasp_cell_num(fit$omega_t_est),
+         lower = jaspNg::jasp_cell_num(ot_ci[1L]), upper = jaspNg::jasp_cell_num(ot_ci[2L]))
   )
   scale_fns <- diag_fns
   if (omh_est) {
     oh_ci <- get_ci("omegaH", fit$omega_h_conf)
     scale_rows[[length(scale_rows) + 1L]] <- list(
-      coefficient = "McDonald's \u03c9\u2095", estimate = .num_or_null(fit$omega_h_est),
-      lower = .num_or_null(oh_ci[1L]), upper = .num_or_null(oh_ci[2L])
+      coefficient = "McDonald's \u03c9\u2095", estimate = jaspNg::jasp_cell_num(fit$omega_h_est),
+      lower = jaspNg::jasp_cell_num(oh_ci[1L]), upper = jaspNg::jasp_cell_num(oh_ci[2L])
     )
   } else if (has_omh) {
     scale_rows[[length(scale_rows) + 1L]] <- list(
@@ -295,15 +274,15 @@ reliabilityMultidimensionalFrequentist <- jaspNg::jasp_analysis(
   pairwise <- !identical(opts$na_action, "listwise")
   cc <- stats::cor(prep$df_safe, use = if (pairwise) "pairwise.complete.obs" else "complete.obs")
   scale_rows[[length(scale_rows) + 1L]] <- list(
-    coefficient = "Average interitem correlation", estimate = .num_or_null(mean(cc[lower.tri(cc)])),
+    coefficient = "Average interitem correlation", estimate = jaspNg::jasp_cell_num(mean(cc[lower.tri(cc)])),
     lower = NULL, upper = NULL
   )
   scale_rows[[length(scale_rows) + 1L]] <- list(
-    coefficient = "Mean", estimate = .num_or_null(.score_statistic(prep$ana_df, opts$mean_sd_scores_method, mean)),
+    coefficient = "Mean", estimate = jaspNg::jasp_cell_num(.score_statistic(prep$ana_df, opts$mean_sd_scores_method, jaspStatsNg::js_safe_mean)),
     lower = NULL, upper = NULL
   )
   scale_rows[[length(scale_rows) + 1L]] <- list(
-    coefficient = "SD", estimate = .num_or_null(.score_statistic(prep$ana_df, opts$mean_sd_scores_method, stats::sd)),
+    coefficient = "SD", estimate = jaspNg::jasp_cell_num(.score_statistic(prep$ana_df, opts$mean_sd_scores_method, jaspStatsNg::js_safe_std)),
     lower = NULL, upper = NULL
   )
   inc_note <- .incomplete_scores_footnote(prep$ana_df)
@@ -335,11 +314,11 @@ reliabilityMultidimensionalFrequentist <- jaspNg::jasp_analysis(
     item_fns <- character(0)
 
     if (show_ot || show_oh) {
-      min_sz <- if (identical(model_type, "biFactor")) 3L else 2L
       # Loop OUTSIDE cached step per dropped item
       for (i in seq_len(k)) {
-        red_syn <- .rmf_reduced_syntax(factors, all_items[i], min_sz, prep$tok_to_safe)
-        if (is.null(red_syn)) next
+        red_factors <- lapply(factors, function(f) list(indicators = setdiff(f$indicators, all_items[i]), name = f$name, title = f$title))
+        if (!.multidim_ready(red_factors) || !is.null(.multidim_bifactor_error(red_factors, model_type, bayesian = FALSE))) next
+        red_syn <- .multidim_build_syntax(red_factors, prep$tok_to_safe)
         r_i <- .step_rmf_item_dropped_one(prep, prep$safe_names[i], red_syn, model_type, missing_arg, omh_est)
         om_t_vec[i] <- r_i$omega_t
         om_h_vec[i] <- r_i$omega_h
@@ -366,7 +345,7 @@ reliabilityMultidimensionalFrequentist <- jaspNg::jasp_analysis(
       has_enough <- sum(stats::complete.cases(prep$ana_df)) >= .min_complete_rows
       if (has_enough) {
         for (i in seq_len(k)) {
-          ir_vec[i] <- as.numeric(stats::cor(prep$ana_df[, i], .rest_scores(prep$ana_df, i), use = "pairwise.complete.obs"))
+          ir_vec[i] <- jaspStatsNg::js_safe_cor(prep$ana_df[, i], .rest_scores(prep$ana_df, i))
         }
       }
       if (nzchar(inc_note)) item_fns <- c(item_fns, inc_note)
@@ -374,55 +353,49 @@ reliabilityMultidimensionalFrequentist <- jaspNg::jasp_analysis(
     if (length(rev_disp) > 0L) item_fns <- c(item_fns, .reverse_scaled_footnote(rev_disp))
 
     item_cols <- list(jaspNg::jasp_col("item", "Item", "string"))
-    if (show_ot) item_cols[[length(item_cols) + 1L]] <- jaspNg::jasp_col("omegaT", "McDonald's \u03c9\u209c (if item dropped)", "number")
-    if (show_oh) item_cols[[length(item_cols) + 1L]] <- jaspNg::jasp_col("omegaH", "McDonald's \u03c9\u2095 (if item dropped)", "number")
-    if (show_ir) item_cols[[length(item_cols) + 1L]] <- jaspNg::jasp_col("itemRestCorrelation", "Item-rest correlation", "number")
-
-    item_rows <- lapply(seq_len(k), function(i) {
-      r <- list(item = disp_names[i])
-      if (show_ot) r$omegaT <- .num_or_null(om_t_vec[i])
-      if (show_oh) r$omegaH <- .num_or_null(om_h_vec[i])
-      if (show_ir) r$itemRestCorrelation <- .num_or_null(ir_vec[i])
-      r
-    })
+    item_df <- data.frame(item = disp_names, stringsAsFactors = FALSE)
+    if (show_ot) {
+      item_cols[[length(item_cols) + 1L]] <- jaspNg::jasp_col("omegaT", "McDonald's \u03c9\u209c (if item dropped)", "number")
+      item_df$omegaT <- om_t_vec
+    }
+    if (show_oh) {
+      item_cols[[length(item_cols) + 1L]] <- jaspNg::jasp_col("omegaH", "McDonald's \u03c9\u2095 (if item dropped)", "number")
+      item_df$omegaH <- om_h_vec
+    }
+    if (show_ir) {
+      item_cols[[length(item_cols) + 1L]] <- jaspNg::jasp_col("itemRestCorrelation", "Item-rest correlation", "number")
+      item_df$itemRestCorrelation <- ir_vec
+    }
     report$table(
       id        = "item_table",
       title     = "Frequentist Individual Item Reliability Statistics",
       columns   = item_cols,
-      rows      = item_rows,
+      rows      = item_df,
       footnotes = item_fns
     )
   }
 
   # 3. Fit Measures Table
   if (isTRUE(opts$fit_measures)) {
+    fit_cols <- list(
+      jaspNg::jasp_col("measure", "Fit measure", "string"),
+      jaspNg::jasp_col("value",   "Value",       "number")
+    )
     if (is.null(fit$fit_measures_vals) || is.null(fit$srmr_vals)) {
       report$table(
-        id    = "fit_table",
-        title = "Fit Measures of the Factor Model",
-        columns = list(
-          jaspNg::jasp_col("measure", "Fit measure", "string"),
-          jaspNg::jasp_col("value",   "Value",       "number")
-        ),
-        rows      = list(),
+        id = "fit_table", title = "Fit Measures of the Factor Model",
+        columns = fit_cols, rows = list(),
         footnotes = "The fit measures could not be computed for this factor model."
       )
     } else {
       lbls <- c("\u03c7\u00b2", "df", "p", "CFI", "TLI", "RMSEA",
                 "RMSEA 90% CI lower", "RMSEA 90% CI upper", "RMSEA p-value",
                 "AIC", "BIC", "SRMR", "SRMR 90% CI lower", "SRMR 90% CI upper", "SRMR p-value")
-      vals <- c(fit$fit_measures_vals, fit$srmr_vals)
-      fit_rows <- lapply(seq_along(lbls), function(i) {
-        list(measure = lbls[i], value = .num_or_null(vals[i]))
-      })
       report$table(
-        id    = "fit_table",
-        title = "Fit Measures of the Factor Model",
-        columns = list(
-          jaspNg::jasp_col("measure", "Fit measure", "string"),
-          jaspNg::jasp_col("value",   "Value",       "number")
-        ),
-        rows      = fit_rows,
+        id        = "fit_table",
+        title     = "Fit Measures of the Factor Model",
+        columns   = fit_cols,
+        rows      = data.frame(measure = lbls, value = c(fit$fit_measures_vals, fit$srmr_vals), stringsAsFactors = FALSE),
         footnotes = diag_fns
       )
     }
@@ -435,31 +408,22 @@ reliabilityMultidimensionalFrequentist <- jaspNg::jasp_analysis(
       second_order <- identical(model_type, "secondOrder")
 
       ic <- list(jaspNg::jasp_col("item", "Item", "string"))
-      if (bi_factor) ic[[length(ic) + 1L]] <- jaspNg::jasp_col("general", "General", "number")
-      for (j in seq_along(titles)) {
-        ic[[length(ic) + 1L]] <- jaspNg::jasp_col(paste0("factor", j), titles[j], "number")
+      idf <- data.frame(item = disp_names, stringsAsFactors = FALSE)
+      if (bi_factor) {
+        ic[[length(ic) + 1L]] <- jaspNg::jasp_col("general", "General", "number")
+        idf$general <- as.numeric(fit$loadings_general)
       }
-      irows <- lapply(seq_along(disp_names), function(i) {
-        r <- list(item = disp_names[i])
-        if (bi_factor) r$general <- .num_or_null(fit$loadings_general[i])
-        for (j in seq_along(titles)) {
-          r[[paste0("factor", j)]] <- .num_or_null(fit$loadings_specific[i, j])
-        }
-        r
-      })
+      for (j in seq_along(titles)) {
+        col_nm <- paste0("factor", j)
+        ic[[length(ic) + 1L]] <- jaspNg::jasp_col(col_nm, titles[j], "number")
+        idf[[col_nm]] <- as.numeric(fit$loadings_specific[, j])
+      }
       sec$table(
-        id        = "item_loadings",
-        title     = "Item Loadings",
-        columns   = ic,
-        rows      = irows,
-        footnotes = diag_fns
+        id = "item_loadings", title = "Item Loadings",
+        columns = ic, rows = idf, footnotes = diag_fns
       )
 
       if (second_order) {
-        frows <- lapply(seq_along(titles), function(j) {
-          val <- if (gen_unid) NA_real_ else fit$loadings_general[j]
-          list(factor = titles[j], loading = .num_or_null(val))
-        })
         sec$table(
           id    = "factor_loadings",
           title = "Group Factor Loadings on the General Factor",
@@ -467,7 +431,11 @@ reliabilityMultidimensionalFrequentist <- jaspNg::jasp_analysis(
             jaspNg::jasp_col("factor",  "Factor",  "string"),
             jaspNg::jasp_col("loading", "Loading", "number")
           ),
-          rows = frows
+          rows = data.frame(
+            factor  = titles,
+            loading = if (gen_unid) rep(NA_real_, length(titles)) else as.numeric(fit$loadings_general),
+            stringsAsFactors = FALSE
+          )
         )
       }
     })

@@ -69,31 +69,33 @@ RaterAgreementOptions <- jaspNg::jasp_options(
   pair_n <- integer(n_pairs)
   failed_for <- rep(NA_character_, n_pairs)
 
-  for (j in seq_len(n_pairs)) {
-    pd <- cohen_data[, possible_pairs[, j], drop = FALSE]
-    pd <- pd[stats::complete.cases(pd), , drop = FALSE]
-    pair_n[j] <- nrow(pd)
-    if (nrow(pd) < 3L) {
-      failed_for[j] <- "fewer than 3 jointly rated subjects/items"
-      next
+  jaspNg::jasp_with_sandbox_guards({
+    for (j in seq_len(n_pairs)) {
+      pd <- cohen_data[, possible_pairs[, j], drop = FALSE]
+      pd <- pd[stats::complete.cases(pd), , drop = FALSE]
+      pair_n[j] <- nrow(pd)
+      if (nrow(pd) < 3L) {
+        failed_for[j] <- "fewer than 3 jointly rated subjects/items"
+        next
+      }
+      if (length(unique(unlist(pd))) < 2L) {
+        failed_for[j] <- "the ratings do not vary"
+        next
+      }
+      pk <- try(psych::cohen.kappa(
+        pd, alpha = 1.0 - ci_level, w.exp = weight_exp, levels = cohen_levels
+      ), silent = TRUE)
+      est <- if (inherits(pk, "try-error")) NaN else as.numeric(pk$confid[k_row, 2L])
+      if (!is.finite(est)) {
+        failed_for[j] <- "the coefficient is not estimable"
+        next
+      }
+      all_kappas[j] <- est
+      all_se[j] <- sqrt(if (isTRUE(weighted)) pk$var.weighted else pk$var.kappa)
+      all_lo[j] <- as.numeric(pk$confid[k_row, 1L])
+      all_hi[j] <- as.numeric(pk$confid[k_row, 3L])
     }
-    if (length(unique(unlist(pd))) < 2L) {
-      failed_for[j] <- "the ratings do not vary"
-      next
-    }
-    pk <- try(suppressWarnings(psych::cohen.kappa(
-      pd, alpha = 1.0 - ci_level, w.exp = weight_exp, levels = cohen_levels
-    )), silent = TRUE)
-    est <- if (inherits(pk, "try-error")) NaN else as.numeric(pk$confid[k_row, 2L])
-    if (!is.finite(est)) {
-      failed_for[j] <- "the coefficient is not estimable"
-      next
-    }
-    all_kappas[j] <- est
-    all_se[j] <- sqrt(if (isTRUE(weighted)) pk$var.weighted else pk$var.kappa)
-    all_lo[j] <- as.numeric(pk$confid[k_row, 1L])
-    all_hi[j] <- as.numeric(pk$confid[k_row, 3L])
-  }
+  }, quiet = TRUE, suppress_warnings = TRUE)
 
   valid <- is.na(failed_for)
   if (!any(valid)) {
@@ -141,8 +143,9 @@ RaterAgreementOptions <- jaspNg::jasp_options(
   }
 
   present <- unique(as.character(as.vector(complete_ratings)))
-  if (!anyNA(suppressWarnings(as.numeric(present)))) {
-    categories <- present[order(as.numeric(present))]
+  pres_num <- jaspNg::jasp_to_numeric(present)
+  if (!anyNA(pres_num)) {
+    categories <- present[order(pres_num)]
   } else {
     all_lvls <- .rater_union_levels(dataset)$levels
     categories <- all_lvls[all_lvls %in% present]
@@ -377,23 +380,17 @@ raterAgreement <- jaspNg::jasp_analysis(
           cols[[length(cols) + 1L]] <- jaspNg::jasp_col("CIL", "Lower", "number", overtitle = ci_over)
           cols[[length(cols) + 1L]] <- jaspNg::jasp_col("CIU", "Upper", "number", overtitle = ci_over)
         }
-        all_labels <- c("Average kappa", ck$pair_strings)
-        all_est    <- c(ck$average, ck$kappas)
-        all_n      <- c(NA_integer_, ck$pair_n)
-        all_se     <- c(NA_real_, ck$se)
-        all_lo     <- c(NA_real_, ck$lower)
-        all_hi     <- c(NA_real_, ck$upper)
-
-        rows <- lapply(seq_along(all_labels), function(i) {
-          r <- list(ratings = all_labels[i], cKappa = .num_or_null(all_est[i]))
-          if (isTRUE(ck$any_missing)) r$n <- .int_or_null(all_n[i])
-          if (ci_on) {
-            r$SE  <- .num_or_null(all_se[i])
-            r$CIL <- .num_or_null(all_lo[i])
-            r$CIU <- .num_or_null(all_hi[i])
-          }
-          r
-        })
+        df_rows <- data.frame(
+          ratings = c("Average kappa", ck$pair_strings),
+          cKappa  = c(ck$average, ck$kappas),
+          stringsAsFactors = FALSE
+        )
+        if (isTRUE(ck$any_missing)) df_rows$n <- c(NA_integer_, ck$pair_n)
+        if (ci_on) {
+          df_rows$SE  <- c(NA_real_, ck$se)
+          df_rows$CIL <- c(NA_real_, ck$lower)
+          df_rows$CIU <- c(NA_real_, ck$upper)
+        }
         fns <- character(0)
         if (any(!ck$valid)) {
           fns <- c(fns, paste0(
@@ -409,7 +406,7 @@ raterAgreement <- jaspNg::jasp_analysis(
           fn_main <- paste(fn_main, "If there are only 2 levels, weighted kappa is equal to unweighted kappa.")
         }
         fns <- c(fns, fn_main)
-        report$table(id = "cohens_kappa", title = "Cohen's kappa", columns = cols, rows = rows,
+        report$table(id = "cohens_kappa", title = "Cohen's kappa", columns = cols, rows = df_rows,
                      footnotes = fns)
       }
     }
@@ -434,22 +431,17 @@ raterAgreement <- jaspNg::jasp_analysis(
           cols[[length(cols) + 1L]] <- jaspNg::jasp_col("CIL", "Lower", "number", overtitle = ci_over)
           cols[[length(cols) + 1L]] <- jaspNg::jasp_col("CIU", "Upper", "number", overtitle = ci_over)
         }
-        margin <- stats::qnorm((1.0 + ci_level) / 2.0) * fk$se
-        lo <- fk$kappas - margin
-        hi <- fk$kappas + margin
-        rows <- lapply(seq_along(fk$labels), function(i) {
-          r <- list(ratings = fk$labels[i], fKappa = .num_or_null(fk$kappas[i]))
-          if (ci_on) {
-            r$SE  <- .num_or_null(fk$se[i])
-            r$CIL <- .num_or_null(lo[i])
-            r$CIU <- .num_or_null(hi[i])
-          }
-          r
-        })
+        df_rows <- data.frame(ratings = fk$labels, fKappa = fk$kappas, stringsAsFactors = FALSE)
+        if (ci_on) {
+          margin <- stats::qnorm((1.0 + ci_level) / 2.0) * fk$se
+          df_rows$SE  <- fk$se
+          df_rows$CIL <- fk$kappas - margin
+          df_rows$CIU <- fk$kappas + margin
+        }
         fn_main <- sprintf("%d subjects/items and %d raters/measurements.", fk$n_subjects, fk$n_raters)
         if (isTRUE(fk$any_missing)) fn_main <- paste(fn_main, "Based on listwise complete cases.")
         if (ci_on) fn_main <- paste(fn_main, "Confidence intervals are asymptotic.")
-        report$table(id = "fleiss_kappa", title = "Fleiss' kappa", columns = cols, rows = rows,
+        report$table(id = "fleiss_kappa", title = "Fleiss' kappa", columns = cols, rows = df_rows,
                      footnotes = fn_main)
       }
     }
@@ -471,7 +463,7 @@ raterAgreement <- jaspNg::jasp_analysis(
                      footnotes = ka$error)
       } else {
         m_lbl <- paste0(toupper(substr(method, 1L, 1L)), substring(method, 2L))
-        row <- list(method = m_lbl, kAlpha = .num_or_null(ka$alpha))
+        row <- list(method = m_lbl, kAlpha = jaspNg::jasp_cell_num(ka$alpha))
         fn_main <- sprintf("%d subjects/items and %d raters/measurements.", ka$n_subjects, ka$n_raters)
         if (ka$n_subjects < ka$n_orig_rows) {
           fn_main <- paste(fn_main, "Subjects/items with fewer than two ratings were excluded.")
@@ -486,14 +478,13 @@ raterAgreement <- jaspNg::jasp_analysis(
             .kripp_boot_impl(view, vars, data_structure, method, n_boot, seed = NULL)
           }
           if (!is.null(alphas)) {
-            probs <- (1.0 + c(-ci_level, ci_level)) / 2.0
-            cis <- stats::quantile(alphas, probs = probs, na.rm = TRUE)
+            cis <- jaspBayesNg::jb_equal_tailed_interval(alphas, prob = ci_level)
             cols[[length(cols) + 1L]] <- jaspNg::jasp_col("SE",  "SE",    "number")
             cols[[length(cols) + 1L]] <- jaspNg::jasp_col("CIL", "Lower", "number", overtitle = ci_over)
             cols[[length(cols) + 1L]] <- jaspNg::jasp_col("CIU", "Upper", "number", overtitle = ci_over)
-            row$SE  <- .num_or_null(stats::sd(alphas, na.rm = TRUE))
-            row$CIL <- .num_or_null(cis[1L])
-            row$CIU <- .num_or_null(cis[2L])
+            row$SE  <- jaspNg::jasp_cell_num(jaspStatsNg::js_safe_std(alphas))
+            row$CIL <- jaspNg::jasp_cell_num(cis[1L])
+            row$CIU <- jaspNg::jasp_cell_num(cis[2L])
             n_failed <- sum(is.na(alphas))
             if (n_failed > 0L) {
               fn_main <- paste(fn_main, sprintf("%d of %d bootstrap samples could not be computed and were excluded from the CI.", n_failed, length(alphas)))
@@ -527,14 +518,14 @@ raterAgreement <- jaspNg::jasp_analysis(
                      footnotes = kw$error)
       } else {
         row <- list(
-          W     = .num_or_null(kw$W),
-          chisq = .num_or_null(kw$chisq),
-          df    = .int_or_null(kw$df),
-          p     = .num_or_null(kw$p),
-          F     = .num_or_null(kw$F),
-          df1   = .num_or_null(kw$df1),
-          df2   = .num_or_null(kw$df2),
-          pF    = .num_or_null(kw$pF)
+          W     = jaspNg::jasp_cell_num(kw$W),
+          chisq = jaspNg::jasp_cell_num(kw$chisq),
+          df    = jaspNg::jasp_cell_int(kw$df),
+          p     = jaspNg::jasp_cell_num(kw$p),
+          F     = jaspNg::jasp_cell_num(kw$F),
+          df1   = jaspNg::jasp_cell_num(kw$df1),
+          df2   = jaspNg::jasp_cell_num(kw$df2),
+          pF    = jaspNg::jasp_cell_num(kw$pF)
         )
         fn_main <- sprintf("%d subjects/items and %d raters/measurements.", kw$n_subjects, kw$n_raters)
         if (isTRUE(kw$any_missing)) fn_main <- paste(fn_main, "Based on listwise complete cases.")
@@ -547,14 +538,13 @@ raterAgreement <- jaspNg::jasp_analysis(
             .kendall_boot_impl(view, vars, var_types, data_structure, n_boot, seed = NULL)
           }
           if (!is.null(ws)) {
-            probs <- (1.0 + c(-ci_level, ci_level)) / 2.0
-            cis <- stats::quantile(ws, probs = probs, na.rm = TRUE)
+            cis <- jaspBayesNg::jb_equal_tailed_interval(ws, prob = ci_level)
             cols[[length(cols) + 1L]] <- jaspNg::jasp_col("SE",  "SE",    "number")
             cols[[length(cols) + 1L]] <- jaspNg::jasp_col("CIL", "Lower", "number", overtitle = ci_over)
             cols[[length(cols) + 1L]] <- jaspNg::jasp_col("CIU", "Upper", "number", overtitle = ci_over)
-            row$SE  <- .num_or_null(stats::sd(ws, na.rm = TRUE))
-            row$CIL <- .num_or_null(cis[1L])
-            row$CIU <- .num_or_null(cis[2L])
+            row$SE  <- jaspNg::jasp_cell_num(jaspStatsNg::js_safe_std(ws))
+            row$CIL <- jaspNg::jasp_cell_num(cis[1L])
+            row$CIU <- jaspNg::jasp_cell_num(cis[2L])
             fn_main <- paste(fn_main, "Confidence intervals are based on bootstrap.")
             n_failed <- sum(is.na(ws))
             if (n_failed > 0L) {

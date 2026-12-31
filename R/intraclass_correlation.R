@@ -8,21 +8,29 @@ IntraclassCorrelationOptions <- jaspNg::jasp_options(
   ci_level        = jaspNg::opt_ci(default = 0.95)
 )
 
-.step_icc_oneway <- jaspNg::jasp_step(cache = "auto") %jasp% function(view, vars) {
+.icc_prepare_df <- function(view, vars) {
   df <- view$to_data_frame()
-  mat <- as.matrix(as.data.frame(lapply(df[, vars, drop = FALSE], .coerce_to_numeric)))
-  if (any(is.infinite(mat), na.rm = TRUE)) {
+  num_df <- as.data.frame(lapply(df[, vars, drop = FALSE], .coerce_to_numeric))
+  if (any(vapply(num_df, function(x) any(is.infinite(x), na.rm = TRUE), logical(1L)))) {
     return(list(ok = FALSE, error = "The selected variables contain infinite values."))
   }
-  rating_counts <- rowSums(!is.na(mat))
-  mat <- mat[rating_counts > 0L, , drop = FALSE]
+  rating_counts <- rowSums(!is.na(num_df))
+  num_df <- num_df[rating_counts > 0L, , drop = FALSE]
   rating_counts <- rating_counts[rating_counts > 0L]
-  if (nrow(mat) < 2L) {
+  if (nrow(num_df) < 2L) {
     return(list(ok = FALSE, error = "Intraclass correlation requires at least two subjects with ratings."))
   }
   if (all(rating_counts < 2L)) {
     return(list(ok = FALSE, error = "Intraclass correlation requires repeated ratings for at least one subject. Each subject has only one rating in the selected columns."))
   }
+  list(ok = TRUE, num_df = num_df, rating_counts = rating_counts)
+}
+
+.step_icc_oneway <- jaspNg::jasp_step(cache = "auto") %jasp% function(view, vars) {
+  prep <- .icc_prepare_df(view, vars)
+  if (!isTRUE(prep$ok)) return(prep)
+  mat <- as.matrix(prep$num_df)
+  rating_counts <- prep$rating_counts
 
   n_subj <- nrow(mat)
   n_raters <- ncol(mat)
@@ -50,22 +58,14 @@ IntraclassCorrelationOptions <- jaspNg::jasp_options(
 }
 
 .step_icc_psych <- jaspNg::jasp_step(cache = "auto") %jasp% function(view, vars, alpha) {
-  df <- view$to_data_frame()
-  num_df <- as.data.frame(lapply(df[, vars, drop = FALSE], .coerce_to_numeric))
-  if (any(vapply(num_df, function(x) any(is.infinite(x), na.rm = TRUE), logical(1L)))) {
-    return(list(ok = FALSE, error = "The selected variables contain infinite values."))
-  }
-  rating_counts <- rowSums(!is.na(num_df))
-  num_df <- num_df[rating_counts > 0L, , drop = FALSE]
-  rating_counts <- rating_counts[rating_counts > 0L]
-  if (nrow(num_df) < 2L) {
-    return(list(ok = FALSE, error = "Intraclass correlation requires at least two subjects with ratings."))
-  }
-  if (all(rating_counts < 2L)) {
-    return(list(ok = FALSE, error = "Intraclass correlation requires repeated ratings for at least one subject. Each subject has only one rating in the selected columns."))
-  }
+  prep <- .icc_prepare_df(view, vars)
+  if (!isTRUE(prep$ok)) return(prep)
+  num_df <- prep$num_df
 
-  fit <- try(suppressWarnings(suppressMessages(psych::ICC(num_df, alpha = alpha))), silent = TRUE)
+  fit <- try(
+    jaspNg::jasp_with_sandbox_guards(psych::ICC(num_df, alpha = alpha), quiet = TRUE, suppress_warnings = TRUE),
+    silent = TRUE
+  )
   if (inherits(fit, "try-error")) {
     return(list(ok = FALSE, error = "The ICC model could not be estimated. Check that multiple raters have rated some of the same subjects and that the ratings vary."))
   }
@@ -169,10 +169,10 @@ intraclassCorrelation <- jaspNg::jasp_analysis(
   }
 
   label_type <- paste0(type_upper, if (averaged) ",k" else ",1")
-  row <- list(type = label_type, ICC = .num_or_null(icc_est))
+  row <- list(type = label_type, ICC = jaspNg::jasp_cell_num(icc_est))
   if (ci_on) {
-    row$lower_bound <- .num_or_null(lo_val)
-    row$upper_bound <- .num_or_null(hi_val)
+    row$lower_bound <- jaspNg::jasp_cell_num(lo_val)
+    row$upper_bound <- jaspNg::jasp_cell_num(hi_val)
   }
 
   fns <- c(sprintf("%d subjects and %d raters/measurements. ICC type as referenced by Shrout & Fleiss (1979).",
