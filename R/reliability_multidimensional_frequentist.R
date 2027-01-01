@@ -69,6 +69,12 @@ ReliabilityMultidimensionalFrequentistOptions <- jaspNg::jasp_options(
   if (inherits(fit, "try-error")) {
     return(list(ok = FALSE, error = as.character(conditionMessage(attr(fit, "condition")))))
   }
+  if (is.null(fit$diagnostics)) {
+    return(list(
+      ok    = FALSE,
+      error = "Bayesrel >= 0.8.0 is required for multidimensional frequentist reliability (detected an older Bayesrel release without diagnostics/lavaan.fit)."
+    ))
+  }
   if (!isTRUE(fit$diagnostics$converged)) {
     return(list(
       ok    = FALSE,
