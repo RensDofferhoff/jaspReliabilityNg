@@ -1012,3 +1012,28 @@ testthat::test_that("Layer 6: Wave 7 P1 — SEM histogram integer ticks and heav
   testthat::expect_equal(length(kd$x), 512L)
   testthat::expect_gt(stats::median(kd$y), 0.25)
 })
+
+testthat::test_that("Layer 7: Wave 8 P1 — PPC eigenvalue y-scale nice=TRUE and IRT CI cutoff line color", {
+  # 1. PPC eigenvalue plot sets nice = TRUE so whiskers at ~14.46 stay inside top tick (16)
+  sp_ppc <- jaspGraphsNg::vl_spec(.plot_ppc_eigenvalues(
+    obs_eig = c(9.71, 1.91, 1.25, 1.14),
+    sim_lo  = c(5.72, 1.41, 0.97, 0.66),
+    sim_hi  = c(14.46, 2.74, 1.82, 1.33)
+  ))
+  testthat::expect_true(isTRUE(sp_ppc$layer[[1L]]$encoding$y$scale$nice))
+  testthat::expect_true(isTRUE(sp_ppc$layer[[2L]]$encoding$y$scale$nice))
+
+  # 2. IRT CI plot renders dashed cutoff line in high-contrast #d55e00 matching Python NG & CTT CI
+  sc_irt <- seq(0.1, 5.9, length.out = 30L)
+  sp_irt <- jaspGraphsNg::vl_spec(.plot_sem_ci(
+    scores = sc_irt,
+    lower  = sc_irt - 0.8,
+    upper  = sc_irt + 0.8,
+    is_irt = TRUE,
+    cutoff = 3.0
+  ))
+  rule_lys <- Filter(function(ly) identical(ly$mark$type, "rule"), sp_irt$layer)
+  testthat::expect_equal(length(rule_lys), 1L)
+  testthat::expect_identical(tolower(rule_lys[[1L]]$mark$color), "#d55e00")
+  testthat::expect_equal(as.numeric(rule_lys[[1L]]$mark$strokeDash), c(5, 4))
+})

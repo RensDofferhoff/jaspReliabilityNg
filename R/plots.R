@@ -366,7 +366,7 @@
       y        = "tscore",
       ci_lower = if (nrow(df_ci) >= 2L) "lower" else NULL,
       ci_upper = if (nrow(df_ci) >= 2L) "upper" else NULL,
-      hlines   = if (is.finite(cutoff)) as.numeric(cutoff) else NULL,
+      hlines   = NULL,
       x_label  = x_title,
       y_label  = y_title,
       x_scale  = x_info$scale,
@@ -374,7 +374,16 @@
       width    = width,
       height   = height
     )
-    return(.sem_apply_axis_to_spec(spec, x_info = x_info, y_scale = y_scale))
+    spec <- .sem_apply_axis_to_spec(spec, x_info = x_info, y_scale = y_scale)
+    if (is.finite(cutoff)) {
+      cut_layer <- jaspGraphsNg::vl_chart(data.frame(y = as.numeric(cutoff))) |>
+        jaspGraphsNg::vl_mark_rule(strokeDash = c(5, 4), color = "#d55e00", strokeWidth = 1.4, clip = TRUE) |>
+        jaspGraphsNg::vl_encode(y = jaspGraphsNg::vl_q("y", title = y_title, scale = y_scale))
+      base_layers <- if (!is.null(spec$layer)) spec$layer else list(spec)
+      spec <- jaspGraphsNg::vl_layer(c(base_layers, list(cut_layer))) |>
+        jaspGraphsNg::vl_properties(width = as.integer(width), height = as.integer(height))
+    }
+    return(spec)
   }
 
   x_enc <- jaspGraphsNg::vl_q("score", title = x_title, scale = x_info$scale, axis = x_info$axis)
@@ -627,7 +636,7 @@
     scale = jaspGraphsNg::vl_scale(domain = c(0.5, k + 0.5), zero = FALSE),
     axis  = jaspGraphsNg::vl_axis(values = seq_len(k), format = "d")
   )
-  y_scale <- jaspGraphsNg::vl_scale(domain = y_dom, zero = FALSE)
+  y_scale <- jaspGraphsNg::vl_scale(domain = y_dom, zero = FALSE, nice = TRUE)
 
   err <- jaspGraphsNg::vl_chart(df) |>
     jaspGraphsNg::vl_mark_errorbar(ticks = list(size = 10), rule = list(strokeWidth = 1.6)) |>
