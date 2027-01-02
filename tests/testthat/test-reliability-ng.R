@@ -996,3 +996,19 @@ testthat::test_that("Layer 5: P1 plot fixes — SEM x-padding & IRT legend entry
   testthat::expect_true(length(pt_layers) >= 1L)
   testthat::expect_false(isTRUE(pt_layers[[1L]]$mark$clip))
 })
+
+testthat::test_that("Layer 6: Wave 7 P1 — SEM histogram integer ticks and heavy-tailed prior KDE accuracy", {
+  scores <- 0:6
+  counts <- c(7, 16, 19, 15, 16, 7, 4)
+  obs <- rep(scores, times = counts)
+  sp_hist <- jaspGraphsNg::vl_spec(.plot_sem_histogram(scores, counts, obs))
+  testthat::expect_equal(as.numeric(sp_hist$encoding$x$scale$domain), c(-0.5, 6.5))
+  testthat::expect_equal(as.integer(unlist(sp_hist$encoding$x$axis$values)), 0:6)
+  testthat::expect_identical(sp_hist$encoding$x$axis$format, "d")
+
+  set.seed(42L)
+  prior_samps <- c(stats::runif(1998L, -2.0, 0.99), -3000.0, -5000.0)
+  kd <- .kde_on_range(prior_samps, from = 0, to = 1, n_grid = 512L)
+  testthat::expect_equal(length(kd$x), 512L)
+  testthat::expect_gt(stats::median(kd$y), 0.25)
+})

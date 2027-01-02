@@ -23,13 +23,11 @@
   v <- v[is.finite(v)]
   if (length(v) < 2L || all(v == v[1L])) return(NULL)
   n_eff <- max(2L, as.integer(n_grid))
-  kd <- jaspGraphsNg::jg_fft_kde(v, n_grid = max(256L, n_eff))
   if (!is.null(from) && !is.null(to)) {
-    xg <- seq(as.numeric(from)[1L], as.numeric(to)[1L], length.out = n_eff)
-    yg <- stats::approx(kd$x, kd$y, xout = xg, yleft = 0.0, yright = 0.0)$y
-    return(list(x = xg, y = pmax(0.0, yg), bw = kd$bw))
+    d <- stats::density(v, n = n_eff, from = as.numeric(from)[1L], to = as.numeric(to)[1L])
+    return(list(x = as.numeric(d$x), y = pmax(0.0, as.numeric(d$y)), bw = as.numeric(d$bw)))
   }
-  kd
+  jaspGraphsNg::jg_fft_kde(v, n_grid = max(256L, n_eff))
 }
 
 .add_section <- function(report, id, title, builder_fn) {

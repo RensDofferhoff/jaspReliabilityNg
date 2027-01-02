@@ -147,6 +147,7 @@
     ))
   }
 
+  is_discrete_int <- length(scores) > 0L && length(obs) > 0L && all(scores == trunc(scores)) && length(scores) <= 60L
   df <- if (length(scores) == 0L || length(obs) == 0L) {
     edges <- jaspGraphsNg::jg_histogram_bin_edges(c(0, 1))$edges
     data.frame(bin_start = edges[1L], bin_end = edges[2L], count = 0)
@@ -154,10 +155,18 @@
     data.frame(bin_start = scores - 0.25, bin_end = scores + 0.25, count = counts)
   }
 
+  x_enc <- if (is_discrete_int) {
+    x_info <- .sem_x_scale_and_axis(scores, is_irt = FALSE)
+    jaspGraphsNg::vl_q("bin_start", bin = list(binned = TRUE), title = "Sum Score",
+                       scale = x_info$scale, axis = x_info$axis)
+  } else {
+    jaspGraphsNg::vl_q("bin_start", bin = list(binned = TRUE), title = "Sum Score")
+  }
+
   jaspGraphsNg::vl_chart(df) |>
     jaspGraphsNg::vl_mark_bar(clip = TRUE) |>
     jaspGraphsNg::vl_encode(
-      x  = jaspGraphsNg::vl_q("bin_start", bin = list(binned = TRUE), title = "Sum Score"),
+      x  = x_enc,
       x2 = jaspGraphsNg::vl_field("bin_end"),
       y  = jaspGraphsNg::vl_q("count", title = "Counts"),
       tooltip = list(
@@ -199,11 +208,11 @@
   x_axis <- if (all_int || isTRUE(is_irt)) {
     int_span <- i_hi - i_lo
     if (int_span <= 14L) {
-      jaspGraphsNg::vl_axis(values = seq.int(i_lo, i_hi), format = "d")
+      jaspGraphsNg::vl_axis(values = as.list(seq.int(i_lo, i_hi)), format = "d")
     } else {
       br <- unique(as.integer(round(jaspGraphsNg::jg_pretty_breaks(i_lo, i_hi, n = 7L))))
       br <- sort(br[br >= i_lo & br <= i_hi])
-      if (length(br) >= 2L) jaspGraphsNg::vl_axis(values = br, format = "d") else jaspGraphsNg::vl_axis(tickMinStep = 1L, format = "d")
+      if (length(br) >= 2L) jaspGraphsNg::vl_axis(values = as.list(br), format = "d") else jaspGraphsNg::vl_axis(tickMinStep = 1L, format = "d")
     }
   } else {
     jaspGraphsNg::vl_axis()
