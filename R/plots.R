@@ -169,21 +169,88 @@
     jaspGraphsNg::vl_properties(width = as.integer(width), height = as.integer(height))
 }
 
+.sem_x_scale_and_axis <- function(scores, is_irt = FALSE) {
+  arr <- as.numeric(scores)
+  arr <- arr[is.finite(arr)]
+  if (length(arr) == 0L) {
+    return(list(
+      scale = jaspGraphsNg::vl_scale(domain = c(-0.5, 1.5), zero = FALSE, nice = FALSE),
+      axis  = jaspGraphsNg::vl_axis(values = c(0L, 1L), format = "d")
+    ))
+  }
+  lo <- min(arr)
+  hi <- max(arr)
+  all_int <- all(abs(arr - round(arr)) < 1e-6)
+  i_lo <- as.integer(floor(lo + 1e-6))
+  i_hi <- as.integer(ceiling(hi - 1e-6))
+
+  if (all_int || isTRUE(is_irt)) {
+    lo_bound <- min(lo, as.numeric(i_lo))
+    hi_bound <- max(hi, as.numeric(i_hi))
+  } else {
+    lo_bound <- lo
+    hi_bound <- hi
+  }
+
+  span <- hi_bound - lo_bound
+  pad <- if (span > 0) max(0.5, 0.04 * span) else 0.5
+  x_scale <- jaspGraphsNg::vl_scale(domain = c(lo_bound - pad, hi_bound + pad), zero = FALSE, nice = FALSE)
+
+  x_axis <- if (all_int || isTRUE(is_irt)) {
+    int_span <- i_hi - i_lo
+    if (int_span <= 14L) {
+      jaspGraphsNg::vl_axis(values = seq.int(i_lo, i_hi), format = "d")
+    } else {
+      br <- unique(as.integer(round(jaspGraphsNg::jg_pretty_breaks(i_lo, i_hi, n = 7L))))
+      br <- sort(br[br >= i_lo & br <= i_hi])
+      if (length(br) >= 2L) jaspGraphsNg::vl_axis(values = br, format = "d") else jaspGraphsNg::vl_axis(tickMinStep = 1L, format = "d")
+    }
+  } else {
+    jaspGraphsNg::vl_axis()
+  }
+
+  list(scale = x_scale, axis = x_axis)
+}
+
+.sem_apply_axis_to_spec <- function(spec, x_info = NULL, y_scale = NULL) {
+  if (!is.null(spec$layer)) {
+    for (i in seq_along(spec$layer)) {
+      enc <- spec$layer[[i]]$encoding
+      if (!is.null(x_info) && !is.null(enc$x)) {
+        spec$layer[[i]]$encoding$x$scale <- x_info$scale
+        spec$layer[[i]]$encoding$x$axis  <- x_info$axis
+      }
+      if (!is.null(y_scale) && !is.null(enc$y)) {
+        spec$layer[[i]]$encoding$y$scale <- y_scale
+      }
+    }
+  }
+  spec
+}
+
+.SEM_POINT_SHAPES <- c(
+  "circle", "square", "triangle-up", "diamond",
+  "triangle-down", "triangle-right", "triangle-left", "cross"
+)
+
 #' Build a single-method conditional SEM plot (points for CTT methods, `jg_curve_with_bands` for IRT).
 .plot_sem_single <- function(scores, sem, is_irt = FALSE, width = 420L, height = 320L) {
   ok <- is.finite(scores) & is.finite(sem)
   df <- data.frame(score = as.numeric(scores[ok]), sem = as.numeric(sem[ok]))
   if (nrow(df) == 0L) df <- data.frame(score = 0, sem = 0)
+  x_info <- .sem_x_scale_and_axis(df$score, is_irt = is_irt)
   if (isTRUE(is_irt)) {
-    return(jaspGraphsNg::jg_curve_with_bands(
+    spec <- jaspGraphsNg::jg_curve_with_bands(
       df, x = "score", y = "sem", x_label = "Sum Score", y_label = "SEM",
+      x_scale = x_info$scale,
       y_scale = jaspGraphsNg::vl_scale(zero = TRUE), width = width, height = height
-    ))
+    )
+    return(.sem_apply_axis_to_spec(spec, x_info = x_info))
   }
   jaspGraphsNg::vl_chart(df) |>
     jaspGraphsNg::vl_mark_point(filled = TRUE, size = 60, clip = TRUE) |>
     jaspGraphsNg::vl_encode(
-      x = jaspGraphsNg::vl_q("score", title = "Sum Score", scale = jaspGraphsNg::vl_scale(zero = FALSE)),
+      x = jaspGraphsNg::vl_q("score", title = "Sum Score", scale = x_info$scale, axis = x_info$axis),
       y = jaspGraphsNg::vl_q("sem", title = "SEM", scale = jaspGraphsNg::vl_scale(zero = TRUE)),
       tooltip = list(
         jaspGraphsNg::vl_tooltip("score:Q", format = ".2f", title = "Sum Score"),
@@ -201,12 +268,40 @@
     if (!is.null(dt_points) && nrow(dt_points) > 0L) as.character(dt_points$method) else character(0),
     if (!is.null(dt_irt) && nrow(dt_irt) > 0L) as.character(dt_irt$method) else character(0)
   ))
-  x_enc <- jaspGraphsNg::vl_q("score", title = "Sum Score", scale = jaspGraphsNg::vl_scale(zero = FALSE))
+  all_scores <- c(
+    if (!is.null(dt_points) && nrow(dt_points) > 0L) as.numeric(dt_points$score) else numeric(0),
+    if (!is.null(dt_irt) && nrow(dt_irt) > 0L) as.numeric(dt_irt$score) else numeric(0)
+  )
+  has_pts <- !is.null(dt_points) && nrow(dt_points) > 0L
+  has_irt <- !is.null(dt_irt) && nrow(dt_irt) > 0L
+  x_info <- .sem_x_scale_and_axis(all_scores, is_irt = has_irt)
+  x_enc <- jaspGraphsNg::vl_q("score", title = "Sum Score", scale = x_info$scale, axis = x_info$axis)
   y_enc <- jaspGraphsNg::vl_q("sem", title = "SEM", scale = jaspGraphsNg::vl_scale(zero = TRUE))
+
+  irt_methods <- if (has_irt) unique(as.character(dt_irt$method)) else character(0)
+  shape_range <- character(length(all_methods))
+  pt_i <- 1L
+  for (idx in seq_along(all_methods)) {
+    if (all_methods[idx] %in% irt_methods) {
+      shape_range[idx] <- "stroke"
+    } else {
+      shape_range[idx] <- .SEM_POINT_SHAPES[((pt_i - 1L) %% length(.SEM_POINT_SHAPES)) + 1L]
+      pt_i <- pt_i + 1L
+    }
+  }
+
   col_enc <- jaspGraphsNg::vl_n(
     "method",
     title  = "Method",
     sort   = all_methods,
+    scale  = jaspGraphsNg::vl_scale(domain = as.list(all_methods)),
+    legend = jaspGraphsNg::vl_legend(title = "Method")
+  )
+  shape_enc <- jaspGraphsNg::vl_n(
+    "method",
+    title  = "Method",
+    sort   = all_methods,
+    scale  = jaspGraphsNg::vl_scale(domain = as.list(all_methods), range = as.list(shape_range)),
     legend = jaspGraphsNg::vl_legend(title = "Method")
   )
   tt <- list(
@@ -215,15 +310,15 @@
     jaspGraphsNg::vl_tooltip("sem:Q", format = ".4f", title = "SEM")
   )
   layers <- list()
-  if (!is.null(dt_points) && nrow(dt_points) > 0L) {
+  if (has_pts) {
     dp <- dt_points[is.finite(dt_points$score) & is.finite(dt_points$sem), , drop = FALSE]
     if (nrow(dp) > 0L) {
       layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(dp) |>
         jaspGraphsNg::vl_mark_point(filled = TRUE, size = 60, clip = TRUE) |>
-        jaspGraphsNg::vl_encode(x = x_enc, y = y_enc, color = col_enc, shape = col_enc, tooltip = tt)
+        jaspGraphsNg::vl_encode(x = x_enc, y = y_enc, color = col_enc, shape = shape_enc, tooltip = tt)
     }
   }
-  if (!is.null(dt_irt) && nrow(dt_irt) > 0L) {
+  if (has_irt) {
     di <- dt_irt[is.finite(dt_irt$score) & is.finite(dt_irt$sem), , drop = FALSE]
     if (nrow(di) > 0L) {
       layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(di) |>
@@ -250,8 +345,13 @@
 
   x_title <- "Sum Score"
   y_title <- "True Score Estimate"
+  x_info  <- .sem_x_scale_and_axis(df_pts$score, is_irt = is_irt)
+  y_vals  <- c(df_pts$tscore, df_ci$lower, df_ci$upper, if (is.finite(cutoff)) as.numeric(cutoff))
+  y_dom   <- .ba_axis_range(y_vals)
+  y_scale <- jaspGraphsNg::vl_scale(domain = y_dom, zero = FALSE, nice = FALSE)
+
   if (isTRUE(is_irt) && nrow(df_pts) > 0L) {
-    return(jaspGraphsNg::jg_curve_with_bands(
+    spec <- jaspGraphsNg::jg_curve_with_bands(
       df_pts,
       x        = "score",
       y        = "tscore",
@@ -260,20 +360,23 @@
       hlines   = if (is.finite(cutoff)) as.numeric(cutoff) else NULL,
       x_label  = x_title,
       y_label  = y_title,
+      x_scale  = x_info$scale,
+      y_scale  = y_scale,
       width    = width,
       height   = height
-    ))
+    )
+    return(.sem_apply_axis_to_spec(spec, x_info = x_info, y_scale = y_scale))
   }
 
-  x_enc <- jaspGraphsNg::vl_q("score", title = x_title, scale = jaspGraphsNg::vl_scale(zero = FALSE))
-  y_enc <- jaspGraphsNg::vl_q("tscore", title = y_title, scale = jaspGraphsNg::vl_scale(zero = FALSE))
+  x_enc <- jaspGraphsNg::vl_q("score", title = x_title, scale = x_info$scale, axis = x_info$axis)
+  y_enc <- jaspGraphsNg::vl_q("tscore", title = y_title, scale = y_scale)
   layers <- list()
   if (nrow(df_ci) >= 1L) {
     layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(df_ci) |>
       jaspGraphsNg::vl_mark_errorbar(ticks = list(size = 8), rule = list(strokeWidth = 1.4)) |>
       jaspGraphsNg::vl_encode(
         x  = x_enc,
-        y  = jaspGraphsNg::vl_q("lower", title = y_title, scale = jaspGraphsNg::vl_scale(zero = FALSE)),
+        y  = jaspGraphsNg::vl_q("lower", title = y_title, scale = y_scale),
         y2 = jaspGraphsNg::vl_field("upper")
       )
   }
@@ -291,7 +394,7 @@
   if (is.finite(cutoff)) {
     layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(data.frame(y = as.numeric(cutoff))) |>
       jaspGraphsNg::vl_mark_rule(strokeDash = c(5, 4), color = "#d55e00", strokeWidth = 1.4, clip = TRUE) |>
-      jaspGraphsNg::vl_encode(y = jaspGraphsNg::vl_q("y", title = y_title))
+      jaspGraphsNg::vl_encode(y = jaspGraphsNg::vl_q("y", title = y_title, scale = y_scale))
   }
   jaspGraphsNg::vl_layer(layers) |>
     jaspGraphsNg::vl_properties(width = as.integer(width), height = as.integer(height))
@@ -386,7 +489,7 @@
         y = jaspGraphsNg::vl_q("density", title = "Density", scale = jaspGraphsNg::vl_scale(zero = TRUE))
       )
   }
-  spec
+  .apply_marginal_posterior_y_headroom(spec, d$y, has_ci = has_cri)
 }
 
 #' Build a native Vega-Lite v6 faceted ridgeline density plot for Bayesian "If Item Dropped".
@@ -540,6 +643,28 @@
     jaspGraphsNg::vl_properties(width = as.integer(width), height = as.integer(height))
 }
 
+.apply_marginal_posterior_y_headroom <- function(spec, dens_y, has_ci = TRUE) {
+  peak_y <- max(as.numeric(dens_y), na.rm = TRUE)
+  if (!is.finite(peak_y) || peak_y <= 0) peak_y <- 1.0
+  y_target <- peak_y * (if (isTRUE(has_ci)) 1.18 else 1.08)
+  y_br <- jaspGraphsNg::jg_pretty_breaks(0.0, y_target, n = 5L)
+  y_top <- max(y_br)
+  if (y_top < y_target && length(y_br) >= 2L) y_top <- y_top + (y_br[length(y_br)] - y_br[length(y_br) - 1L])
+  y_top <- max(y_top, y_target)
+  y_sc <- jaspGraphsNg::vl_scale(domain = c(0.0, y_top), zero = TRUE, nice = FALSE)
+  if (!is.null(spec$layer)) {
+    for (i in seq_along(spec$layer)) {
+      if (!is.null(spec$layer[[i]]$encoding$y)) {
+        spec$layer[[i]]$encoding$y$scale <- y_sc
+      }
+      if (identical(spec$layer[[i]]$mark$type, "point")) {
+        spec$layer[[i]]$mark$clip <- FALSE
+      }
+    }
+  }
+  spec
+}
+
 #' Build a Bayesian Rater Agreement posterior density plot on [-1, 1] via `jg_marginal_posterior()`.
 .plot_rater_bayesian_posterior <- function(kappa_draws, ci = TRUE, ci_level = 0.95,
                                            name = "Cohen's kappa", width = 460L, height = 300L) {
@@ -556,7 +681,7 @@
     dens$y <- kern(x) + kern(-2 - x) + kern(2 - x)
   }
   sm <- jaspBayesNg::jb_summarize_posterior_draws(kappa, ci_level = ci_level, interval = "hpd")
-  jaspGraphsNg::jg_marginal_posterior(
+  spec <- jaspGraphsNg::jg_marginal_posterior(
     x               = as.numeric(dens$x),
     density         = as.numeric(dens$y),
     point_estimate  = if (isTRUE(ci)) sm$mean else NULL,
@@ -571,4 +696,5 @@
     width           = width,
     height          = height
   )
+  .apply_marginal_posterior_y_headroom(spec, dens$y, has_ci = isTRUE(ci))
 }

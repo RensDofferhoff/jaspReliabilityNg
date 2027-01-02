@@ -952,3 +952,47 @@ testthat::test_that("Layer 4: Consolidated opt_ci, opt_pairs, opt_list(item_sche
   )
   testthat::expect_equal(length(r_rmb_drop$table("item_table")$rows), 6L)
 })
+
+testthat::test_that("Layer 5: P1 plot fixes — SEM x-padding & IRT legend entry, RAB y-axis headroom above CI dot", {
+  # 1. SEM single/CI plots pad Sum Score x-domain beyond [0, 6] with clean integer ticks
+  scores <- 0:6
+  sem <- c(0.85, 0.85, 0.0, 1.45, 1.36, 0.83, 0.83)
+  lo <- ifelse(sem > 0, scores - 1.96 * sem, NA_real_)
+  hi <- ifelse(sem > 0, scores + 1.96 * sem, NA_real_)
+
+  sp_single <- jaspGraphsNg::vl_spec(.plot_sem_single(scores, sem, is_irt = FALSE))
+  testthat::expect_equal(as.numeric(sp_single$encoding$x$scale$domain), c(-0.5, 6.5))
+  testthat::expect_equal(as.integer(unlist(sp_single$encoding$x$axis$values)), 0:6)
+
+  sp_ci <- jaspGraphsNg::vl_spec(.plot_sem_ci(scores, lo, hi, is_irt = FALSE, cutoff = 3.0))
+  for (ly in sp_ci$layer) {
+    if (!is.null(ly$encoding$x)) {
+      testthat::expect_equal(as.numeric(ly$encoding$x$scale$domain), c(-0.5, 6.5))
+      testthat::expect_equal(as.integer(unlist(ly$encoding$x$axis$values)), 0:6)
+    }
+  }
+
+  # 2. SEM combined plot includes IRT-2PLM in explicit color & shape domains with 'stroke' glyph
+  pts <- data.frame(score = 0:6, sem = rep(0.9, 7L), method = "Thorndike", stringsAsFactors = FALSE)
+  irt <- data.frame(score = seq(0.2, 5.8, length.out = 20L), sem = rep(0.7, 20L), method = "IRT-2PLM", stringsAsFactors = FALSE)
+  sp_comb <- jaspGraphsNg::vl_spec(.plot_sem_combined(pts, irt, method_order = c("Thorndike", "IRT-2PLM")))
+  pt_enc <- sp_comb$layer[[1L]]$encoding
+  testthat::expect_equal(as.numeric(pt_enc$x$scale$domain), c(-0.5, 6.5))
+  testthat::expect_equal(as.integer(unlist(pt_enc$x$axis$values)), 0:6)
+  testthat::expect_equal(as.character(unlist(pt_enc$color$scale$domain)), c("Thorndike", "IRT-2PLM"))
+  testthat::expect_equal(as.character(unlist(pt_enc$shape$scale$domain)), c("Thorndike", "IRT-2PLM"))
+  testthat::expect_identical(as.character(unlist(pt_enc$shape$scale$range))[2L], "stroke")
+
+  # 3. Bayesian Rater Agreement posterior gives explicit y-headroom above the top CI dot
+  set.seed(42L)
+  kappa <- pmin(0.99, pmax(-0.99, stats::rnorm(2000L, 0.62, 0.06)))
+  sp_rab <- jaspGraphsNg::vl_spec(.plot_rater_bayesian_posterior(kappa, ci = TRUE, name = "Weighted Cohen's kappa"))
+  vals_rab <- sp_rab$layer[[2L]]$data$values
+  dens_peak <- if (is.data.frame(vals_rab)) max(as.numeric(vals_rab$density)) else max(vapply(vals_rab, function(r) as.numeric(r$density), numeric(1L)))
+  y_dom <- as.numeric(sp_rab$layer[[2L]]$encoding$y$scale$domain)
+  testthat::expect_equal(y_dom[1L], 0.0)
+  testthat::expect_gt(y_dom[2L], dens_peak * 1.15)
+  pt_layers <- Filter(function(ly) identical(ly$mark$type, "point"), sp_rab$layer)
+  testthat::expect_true(length(pt_layers) >= 1L)
+  testthat::expect_false(isTRUE(pt_layers[[1L]]$mark$clip))
+})
